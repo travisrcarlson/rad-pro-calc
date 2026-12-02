@@ -15,6 +15,7 @@ import { PhysicalGroundingPanel } from './PhysicalGroundingPanel';
 import { AuditDossierModal } from './AuditDossierModal';
 import { type CalculationDossierPayload } from '../services/auditDossierService';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
+import { VV_ANALYTICAL_COUNT } from '../config/appMetadata';
 
 const LazyModuleInfoTabPanel = lazyWithRetry(
   () => import('./ModuleInfoTabPanel'),
@@ -119,7 +120,7 @@ export const WorkspaceInspectorDrawer: React.FC<WorkspaceInspectorDrawerProps> =
       moduleName: `Multi-Module Master Engineering Report (${pinnedResults.length} Pins)`,
       reportTitle: `${projectName} — Consolidated Radiological Evaluation`,
       statuteCitation: `${currentFramework.citation} | ISO/IEC 17025:2017 Clause 7.8 format`,
-      verificationTestId: 'VTEST-01..61 / STRESS-01..08',
+      verificationTestId: `VTEST-01..${VV_ANALYTICAL_COUNT} / STRESS-01..08`,
       operatorName: 'Evaluator / Qualified Health Physicist',
       operatorCredentials: 'CHP / RSO / SBD',
       facility: 'Radiological Engineering & QA Evaluation Center',

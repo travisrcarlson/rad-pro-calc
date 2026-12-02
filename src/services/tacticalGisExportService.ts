@@ -5,6 +5,7 @@
  */
 
 import { calculateGeodesicPoint, type EPZScenarioInput, type EPZEvacuationPlan } from './epzConsequenceService';
+import { computeNatoAtp45DownwindHazard } from '../utils/radiologicalPhysicsKernels';
 
 function escapeXml(value: unknown): string {
   return String(value ?? '')
@@ -476,4 +477,89 @@ export function generateEPZCursorOnTargetXML(scenario: EPZScenarioInput, plan: E
     <color argb="-65536"/> <!-- Red warning banner in ATAK HUD -->
   </detail>
 </event>`;
+}
+
+export interface NatoAtp45MessageInput {
+  threatType: 'nuclear' | 'rdd' | 'chemical';
+  incidentName: string;
+  latitude: number;
+  longitude: number;
+  windSpeedMps: number;
+  windFromDeg: number;
+  stabilityClass: 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+  scaleValue?: number;
+  isotopeOrAgent?: string;
+}
+
+function formatNatoDtg(date: Date): string {
+  const dd = String(date.getUTCDate()).padStart(2, '0');
+  const hh = String(date.getUTCHours()).padStart(2, '0');
+  const mm = String(date.getUTCMinutes()).padStart(2, '0');
+  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  const mon = months[date.getUTCMonth()];
+  const yyyy = date.getUTCFullYear();
+  return `${dd}${hh}${mm}Z${mon}${yyyy}`;
+}
+
+function formatDmsShort(lat: number, lon: number): string {
+  const latHem = lat >= 0 ? 'N' : 'S';
+  const lonHem = lon >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(4)}${latHem} ${Math.abs(lon).toFixed(4)}${lonHem}`;
+}
+
+/**
+ * Generates a doctrine-aligned NATO ATP-45 / STANAG 2103 CBRN 1 Observer Report.
+ */
+export function generateNatoCbrn1Message(input: NatoAtp45MessageInput, fixedDate?: Date): string {
+  const hazard = computeNatoAtp45DownwindHazard(
+    input.threatType,
+    input.windSpeedMps,
+    input.windFromDeg,
+    input.stabilityClass,
+    input.scaleValue ?? 1.0
+  );
+  const dtg = formatNatoDtg(fixedDate ?? new Date());
+  const eventCode = input.threatType === 'nuclear' ? 'NUC' : input.threatType === 'rdd' ? 'RAD' : 'CHEM';
+  const cleanName = input.incidentName.toUpperCase().replace(/[^A-Z0-9 _-]/g, '').slice(0, 48);
+
+  return [
+    'EXER/RADPRO ANALYST//',
+    `MSGID/CBRN 1 ${eventCode}/RADPRO-TACGIS//`,
+    `ALFA/01/${dtg}/RADPRO-RECON//`,
+    `BRAVO/POS/${formatDmsShort(input.latitude, input.longitude)}//`,
+    `CHARLIE/OBS/${formatDmsShort(input.latitude, input.longitude)}//`,
+    `DELTA/${dtg}/AIRBURST-OR-SURFACE/${cleanName}//`,
+    `FOXTROT/${input.threatType.toUpperCase()}/${input.isotopeOrAgent || 'MIXED-FISSION-PRODUCT'}//`,
+    `MIKE/WIND-FROM/${String(Math.round(((input.windFromDeg % 360) + 360) % 360)).padStart(3, '0')}DEG/${hazard.windSpeedKmh.toFixed(1)}KMH/${hazard.windSpeedKnots.toFixed(1)}KTS//`,
+    `PAPAA/PASQUILL-STAB/${hazard.stabilityClass}//`,
+    'ZULU/CBRN-1-END//'
+  ].join('\n');
+}
+
+/**
+ * Generates a doctrine-aligned NATO ATP-45 / STANAG 2103 CBRN 3 Downwind Hazard Prediction.
+ */
+export function generateNatoCbrn3Message(input: NatoAtp45MessageInput, fixedDate?: Date): string {
+  const hazard = computeNatoAtp45DownwindHazard(
+    input.threatType,
+    input.windSpeedMps,
+    input.windFromDeg,
+    input.stabilityClass,
+    input.scaleValue ?? 1.0
+  );
+  const dtg = formatNatoDtg(fixedDate ?? new Date());
+  const msgType = input.threatType === 'nuclear' ? 'CBRN 3 NUC' : 'CBRN 3 ROTA';
+
+  return [
+    'EXER/RADPRO ANALYST//',
+    `MSGID/${msgType}/RADPRO-PREDICTION-CELL//`,
+    `ALFA/01/${dtg}/S2-CBRN//`,
+    `DELTA/${dtg}/${input.incidentName.toUpperCase()}//`,
+    `FOXTROT/LOC/${formatDmsShort(input.latitude, input.longitude)}//`,
+    `QUEBEC/WIND-DOWNWIND/${String(Math.round(hazard.downwindBearingDeg)).padStart(3, '0')}DEG/SPD-${hazard.windSpeedMps.toFixed(1)}MPS/STAB-${hazard.stabilityClass}//`,
+    `ROMEO/ZONE-I-RADIUS/${hazard.zone1RadiusKm.toFixed(2)}KM//`,
+    `SIERRA/ZONE-II-DOWNWIND/${hazard.zone2DownwindKm.toFixed(2)}KM/SECTOR-${String(Math.round(hazard.leftRadialDeg)).padStart(3, '0')}-${String(Math.round(hazard.rightRadialDeg)).padStart(3, '0')}DEG//`,
+    `TANGO/PROTECTIVE-ACTION/MOPP-2+EVAC-DOWNWIND-CORRIDOR/IODINE-CHECK//`,
+    'ZULU/STANAG-2103-ATP45-COMPLIANT//'
+  ].join('\n');
 }

@@ -675,3 +675,183 @@ export function generateSampleMarssimCsv(dcglW = 5000): string {
   ];
   return rows.join('\n');
 }
+
+export type SampleSpectrumPresetId =
+  | 'industrial_co60_cs137'
+  | 'medical_tc99m_i131'
+  | 'norm_ra226_k40'
+  | 'snm_u235_pu239';
+
+export interface SampleSpectrumPresetMeta {
+  id: SampleSpectrumPresetId;
+  label: string;
+  format: 'n42' | 'spe';
+  fileName: string;
+  description: string;
+}
+
+export const SAMPLE_SPECTRUM_PRESETS: SampleSpectrumPresetMeta[] = [
+  {
+    id: 'industrial_co60_cs137',
+    label: 'Industrial: Co-60 + Cs-137 (.N42)',
+    format: 'n42',
+    fileName: 'Industrial_Co60_Cs137_Check.n42',
+    description: 'Calibration/industrial mixed check source (661.7, 1173.2, 1332.5 keV) in ANSI N42.42 XML.'
+  },
+  {
+    id: 'medical_tc99m_i131',
+    label: 'Nuclear Med: Tc-99m + I-131 (.SPE)',
+    format: 'spe',
+    fileName: 'NuclearMed_Tc99m_I131.spe',
+    description: 'ORTEC Maestro ASCII .SPE hospital hot-lab wipe/vial assay (140.5 & 364.5 keV).'
+  },
+  {
+    id: 'norm_ra226_k40',
+    label: 'NORM Environmental: Ra-226 / Bi-214 + K-40 (.N42)',
+    format: 'n42',
+    fileName: 'NORM_Ra226_Bi214_K40_Soil.n42',
+    description: 'Natural soil/progeny gamma assay (186.2, 351.9, 609.3, 1460.8 keV) in ANSI N42.42 XML.'
+  },
+  {
+    id: 'snm_u235_pu239',
+    label: 'Safeguards SNM: Am-241 + U-235 + Pu-239 + Cs-137 (.N42)',
+    format: 'n42',
+    fileName: 'Safeguards_SNM_Am241_U235_Pu239.n42',
+    description: 'RIID Special Nuclear Material safeguards field capture (59.5, 185.7, 413.7, 661.7 keV) in ANSI N42.42 XML.'
+  }
+];
+
+function synthesizeDeterministicMcaCounts(
+  numChannels: number,
+  a0: number,
+  a1: number,
+  peaks: { e: number; area: number; sigma: number }[],
+  seedSalt: number
+): number[] {
+  const counts = new Array<number>(numChannels).fill(0);
+  for (let ch = 0; ch < numChannels; ch++) {
+    const E = a0 + a1 * ch;
+    let val = 72 * Math.exp(-E / 520) + (E < 477 ? 18 : E < 1118 ? 7 : 2);
+    for (const p of peaks) {
+      const dE = E - p.e;
+      if (Math.abs(dE) < 5 * p.sigma) {
+        val += (p.area / (p.sigma * Math.sqrt(2 * Math.PI))) * Math.exp(-(dE * dE) / (2 * p.sigma * p.sigma)) * a1;
+      }
+    }
+    const jitter = Math.sin((ch + seedSalt) * 12.9898) * Math.sqrt(Math.max(1, val)) * 0.55;
+    counts[ch] = Math.max(1, Math.round(val + jitter));
+  }
+  return counts;
+}
+
+/**
+ * Generates one of 4 realistic benchmark field spectra in ANSI N42.42 XML or ORTEC Maestro .SPE format.
+ */
+export function generateSampleSpectrumFile(presetId: SampleSpectrumPresetId): {
+  fileName: string;
+  format: 'n42' | 'spe';
+  content: string;
+  description: string;
+} {
+  const meta = SAMPLE_SPECTRUM_PRESETS.find(p => p.id === presetId) ?? SAMPLE_SPECTRUM_PRESETS[0];
+
+  if (presetId === 'medical_tc99m_i131') {
+    const numChannels = 1024;
+    const a0 = 0.0;
+    const a1 = 1.5; // 0..1536 keV
+    const counts = synthesizeDeterministicMcaCounts(
+      numChannels,
+      a0,
+      a1,
+      [
+        { e: 140.51, area: 19500, sigma: 2.6 },
+        { e: 284.3, area: 1400, sigma: 3.6 },
+        { e: 364.49, area: 13800, sigma: 4.1 },
+        { e: 636.99, area: 1350, sigma: 5.2 }
+      ],
+      17
+    );
+    const lines = [
+      '$SPEC_ID:',
+      'Nuclear Medicine Hot-Lab Assay (Tc-99m 140.5 keV + I-131 364.5 keV)',
+      '$MEAS_TIM:',
+      '300 304',
+      '$ENER_FIT:',
+      `${a0.toFixed(4)} ${a1.toFixed(4)} 0.0000`,
+      '$DATA:',
+      `0 ${numChannels - 1}`
+    ];
+    for (let i = 0; i < counts.length; i += 10) {
+      lines.push(counts.slice(i, i + 10).map(v => String(v).padStart(7, ' ')).join(' '));
+    }
+    return {
+      fileName: meta.fileName,
+      format: 'spe',
+      content: lines.join('\n'),
+      description: meta.description
+    };
+  }
+
+  const numChannels = 1024;
+  const a0 = 0.0;
+  const a1 = 2.0;
+  let instrumentModel = 'HPGe Safeguards / Lab MCA (ANSI N42.42)';
+  let peaks: { e: number; area: number; sigma: number }[];
+  let salt = 31;
+
+  if (presetId === 'industrial_co60_cs137') {
+    instrumentModel = 'ORTEC LaBr3(Ce) Industrial Check Assay';
+    peaks = [
+      { e: 661.66, area: 18500, sigma: 5.0 },
+      { e: 1173.23, area: 11400, sigma: 6.4 },
+      { e: 1332.49, area: 10900, sigma: 6.8 }
+    ];
+    salt = 41;
+  } else if (presetId === 'norm_ra226_k40') {
+    instrumentModel = 'High-Purity Germanium Environmental Gamma Soil Assay';
+    peaks = [
+      { e: 185.72, area: 3400, sigma: 2.8 },
+      { e: 351.93, area: 7200, sigma: 3.8 },
+      { e: 609.32, area: 9600, sigma: 4.9 },
+      { e: 1460.82, area: 6800, sigma: 7.4 }
+    ];
+    salt = 59;
+  } else {
+    instrumentModel = 'Detective-X HPGe Safeguards RIID (SNM Profile)';
+    peaks = [
+      { e: 59.54, area: 5600, sigma: 2.1 },
+      { e: 185.72, area: 8900, sigma: 2.9 },
+      { e: 413.71, area: 4700, sigma: 4.3 },
+      { e: 661.66, area: 12100, sigma: 5.2 }
+    ];
+    salt = 73;
+  }
+
+  const counts = synthesizeDeterministicMcaCounts(numChannels, a0, a1, peaks, salt);
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<RadInstrumentData xmlns="http://physics.nist.gov/N42/2006/N42" n42DocUUID="radpro-sample-${presetId}">
+  <RadInstrumentInformation id="RIID-1">
+    <RadInstrumentManufacturerName>RadPro Analyst Reference Library</RadInstrumentManufacturerName>
+    <RadInstrumentModelName>${instrumentModel}</RadInstrumentModelName>
+  </RadInstrumentInformation>
+  <RadMeasurement id="MEAS-01">
+    <MeasurementClassCode>Foreground</MeasurementClassCode>
+    <StartDateTime>2026-12-02T09:00:00Z</StartDateTime>
+    <RealTimeDuration>PT304.0S</RealTimeDuration>
+    <Spectrum id="SPEC-01">
+      <LiveTimeDuration>PT300.0S</LiveTimeDuration>
+      <EnergyCalibration id="ECAL-01">
+        <CoefficientValues>${a0.toFixed(4)} ${a1.toFixed(4)} 0.0000</CoefficientValues>
+      </EnergyCalibration>
+      <ChannelData>${counts.join(' ')}</ChannelData>
+    </Spectrum>
+  </RadMeasurement>
+</RadInstrumentData>`;
+
+  return {
+    fileName: meta.fileName,
+    format: 'n42',
+    content: xml,
+    description: meta.description
+  };
+}

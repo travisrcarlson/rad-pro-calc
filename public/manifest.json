@@ -1,7 +1,7 @@
 {
   "name": "RadPro Analyst — Radiological & Nuclear Engineering Suite",
   "short_name": "RadPro Analyst",
-  "description": "Deterministic Health Physics, Shielding, Criticality, Decay & CBRN Engineering Suite (70/70 V&V Benchmarked)",
+  "description": "Deterministic Health Physics, Shielding, Criticality, Decay & CBRN Engineering Suite (75/75 V&V Benchmarked)",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#090f1a",

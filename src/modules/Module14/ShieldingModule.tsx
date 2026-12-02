@@ -21,10 +21,20 @@ import { getCanonicalNuclide, parseActivityToGBq } from '../../utils/canonicalNu
 import {
   computeTG108UptakeDecayFactor,
   computeArcherBroadBeamTransmission,
-  computeCossairtMazeDoorDoseRateUSvHr
+  computeCossairtMazeDoorDoseRateUSvHr,
+  evaluateBetaBremsstrahlungShielding,
+  optimizeShieldingParetoStacks
 } from '../../utils/radiologicalPhysicsKernels';
 
-export type ShieldTab = 'layers' | 'buildup' | 'solver' | 'pet_tg108' | 'labyrinth_skyshine' | 'physics';
+export type ShieldTab = 'layers' | 'buildup' | 'solver' | 'beta_pareto' | 'pet_tg108' | 'labyrinth_skyshine' | 'physics';
+
+const BETA_SOURCE_PRESETS = [
+  { id: 'p32', label: 'P-32 (1.71 MeV max)', eMaxMeV: 1.71 },
+  { id: 'y90', label: 'Sr-90 / Y-90 (2.28 MeV max)', eMaxMeV: 2.28 },
+  { id: 'c14', label: 'C-14 (0.156 MeV max)', eMaxMeV: 0.156 },
+  { id: 's35', label: 'S-35 (0.167 MeV max)', eMaxMeV: 0.167 },
+  { id: 'h3', label: 'H-3 (0.0186 MeV max)', eMaxMeV: 0.0186 }
+];
 
 interface IsotopePreset {
   id: string;
@@ -73,6 +83,13 @@ export const ShieldingModule: React.FC = () => {
   const [inspectMaterialKey, setInspectMaterialKey] = useState<string>('LEAD');
   const [isDossierOpen, setIsDossierOpen] = useState<boolean>(false);
   const agedMixBanner = searchParams.get('agedMix');
+
+  // Pareto Mass/Thickness Optimizer & Beta-Bremsstrahlung Trap State (VTEST-64, VTEST-67)
+  const [paretoTargetUSvHr, setParetoTargetUSvHr] = useState<number>(10.0);
+  const [betaPresetIdx, setBetaPresetIdx] = useState<number>(0);
+  const [betaActivityGBq, setBetaActivityGBq] = useState<number>(1.0);
+  const [betaDistanceM, setBetaDistanceM] = useState<number>(0.5);
+  const [betaOuterLeadMm, setBetaOuterLeadMm] = useState<number>(0.0);
 
   // Initial multi-layer stack
   const [layers, setLayers] = useState<ShieldLayer[]>([
@@ -218,6 +235,46 @@ export const ShieldingModule: React.FC = () => {
   const handleReverseLayers = () => {
     setLayers(prev => [...prev].reverse());
   };
+
+  // Multi-Layer Mixed Gamma + Neutron Pareto Shield Optimizer (VTEST-67)
+  const paretoResults = useMemo(
+    () =>
+      optimizeShieldingParetoStacks(
+        photonEnergyMev,
+        incidentDoseRate,
+        enableNeutronField ? incidentNeutronRate : 0,
+        paretoTargetUSvHr,
+        buildupModel
+      ),
+    [photonEnergyMev, incidentDoseRate, enableNeutronField, incidentNeutronRate, paretoTargetUSvHr, buildupModel]
+  );
+
+  // Beta Katz-Penfold Range & Bremsstrahlung Radiative Yield Comparison (VTEST-64)
+  const selectedBetaPreset = BETA_SOURCE_PRESETS[betaPresetIdx] ?? BETA_SOURCE_PRESETS[0];
+  const betaPmmaResult = useMemo(
+    () =>
+      evaluateBetaBremsstrahlungShielding(
+        selectedBetaPreset.eMaxMeV,
+        betaActivityGBq,
+        betaDistanceM,
+        6.56,
+        1.18,
+        betaOuterLeadMm
+      ),
+    [selectedBetaPreset.eMaxMeV, betaActivityGBq, betaDistanceM, betaOuterLeadMm]
+  );
+  const betaLeadResult = useMemo(
+    () =>
+      evaluateBetaBremsstrahlungShielding(
+        selectedBetaPreset.eMaxMeV,
+        betaActivityGBq,
+        betaDistanceM,
+        82.0,
+        11.34,
+        0
+      ),
+    [selectedBetaPreset.eMaxMeV, betaActivityGBq, betaDistanceM]
+  );
 
   // Stack Calculations with ANSI/ANS-6.4.3 GP + Kalos/Broder Multi-Layer Stratification
   const stackAnalytics = useMemo(() => {
@@ -1028,6 +1085,12 @@ export const ShieldingModule: React.FC = () => {
           onClick={() => setActiveTab('solver')}
         >
           🎯 Exact Broad-Beam Thickness Solver
+        </button>
+        <button
+          className={`tab-btn ${activeTab === 'beta_pareto' ? 'active' : ''}`}
+          onClick={() => setActiveTab('beta_pareto')}
+        >
+          ⚡ Beta-Brem &amp; Mass Optimizer
         </button>
         <button
           className={`tab-btn ${activeTab === 'pet_tg108' ? 'active' : ''}`}
@@ -1967,6 +2030,232 @@ export const ShieldingModule: React.FC = () => {
                 config={{ displayModeBar: false, responsive: true }}
                 style={{ width: '100%' }}
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: BETA-BREMSSTRAHLUNG TRAP & PARETO MASS/THICKNESS OPTIMIZER */}
+      {activeTab === 'beta_pareto' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          {/* SECTION 1: MIXED GAMMA + NEUTRON PARETO OPTIMIZER (VTEST-67) */}
+          <div className="panel" style={{ padding: '18px', border: '1px solid rgba(56, 189, 248, 0.35)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#38bdf8' }}>
+                    Multi-Layer Mixed &gamma; + n Pareto Shield Optimizer
+                  </h3>
+                  <VerificationBadge testId="VTEST-67" label="Pareto Mass vs Thickness" />
+                </div>
+                <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginTop: '4px' }}>
+                  Ranks 7 engineering barrier architectures meeting target residual dose at {photonEnergyMev.toFixed(3)} MeV ({incidentDoseRate.toLocaleString()} &mu;Sv/h &gamma;
+                  {enableNeutronField && incidentNeutronRate > 0 ? ` + ${incidentNeutronRate.toLocaleString()} µSv/h fast n` : ', gamma-only'}). Identifies minimum areal mass (kg/m&sup2;) vs minimum thickness (cm).
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <label className="form-label" style={{ margin: 0, fontSize: '0.8rem' }}>Target Residual (&mu;Sv/h):</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.05"
+                  className="form-control"
+                  style={{ width: '110px' }}
+                  value={paretoTargetUSvHr}
+                  onChange={e => setParetoTargetUSvHr(Math.max(0.05, Number(e.target.value)))}
+                />
+              </div>
+            </div>
+
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.25)', color: '#94a3b8', textAlign: 'left' }}>
+                    <th style={{ padding: '8px 10px' }}>Barrier Architecture</th>
+                    <th style={{ padding: '8px 10px' }}>Thickness (cm)</th>
+                    <th style={{ padding: '8px 10px' }}>Areal Mass (kg/m&sup2;)</th>
+                    <th style={{ padding: '8px 10px' }}>Residual &gamma;</th>
+                    <th style={{ padding: '8px 10px' }}>Residual n + (n,&gamma;)</th>
+                    <th style={{ padding: '8px 10px' }}>Total (&mu;Sv/h)</th>
+                    <th style={{ padding: '8px 10px' }}>Classification</th>
+                    <th style={{ padding: '8px 10px' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paretoResults.map(cand => (
+                    <tr
+                      key={cand.id}
+                      style={{
+                        borderBottom: '1px solid rgba(148, 163, 184, 0.12)',
+                        background: cand.isParetoOptimal ? 'rgba(56, 189, 248, 0.06)' : 'transparent',
+                      }}
+                    >
+                      <td style={{ padding: '9px 10px', fontWeight: 600, color: '#e2e8f0' }}>
+                        <div>{cand.label}</div>
+                        <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontFamily: 'monospace' }}>
+                          {cand.layers.map(l => `${l.materialKey} ${l.thicknessCm.toFixed(1)} cm`).join(' + ')}
+                        </div>
+                      </td>
+                      <td style={{ padding: '9px 10px', fontFamily: 'monospace' }}>{cand.totalThicknessCm.toFixed(2)}</td>
+                      <td style={{ padding: '9px 10px', fontFamily: 'monospace', color: cand.isLightest ? '#10b981' : '#e2e8f0', fontWeight: cand.isLightest ? 700 : 400 }}>
+                        {cand.arealDensityKgM2.toFixed(1)}
+                      </td>
+                      <td style={{ padding: '9px 10px', fontFamily: 'monospace' }}>{cand.residualGammaUSvHr.toFixed(2)}</td>
+                      <td style={{ padding: '9px 10px', fontFamily: 'monospace' }}>
+                        {(cand.residualNeutronUSvHr + cand.captureGammaUSvHr).toFixed(2)}
+                        {cand.captureGammaWarning && (
+                          <div style={{ fontSize: '0.7rem', color: '#f59e0b' }}>
+                            2.22 MeV H(n,&gamma;) unattenuated ({cand.captureGammaUSvHr.toFixed(2)} &mu;Sv/h)
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ padding: '9px 10px', fontFamily: 'monospace', fontWeight: 700, color: cand.totalResidualUSvHr <= paretoTargetUSvHr * 1.05 ? '#34d399' : '#f87171' }}>
+                        {cand.totalResidualUSvHr.toFixed(2)}
+                      </td>
+                      <td style={{ padding: '9px 10px' }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                          {cand.isLightest && (
+                            <span style={{ fontSize: '0.68rem', padding: '2px 6px', borderRadius: '4px', background: 'rgba(16, 185, 129, 0.18)', border: '1px solid rgba(16, 185, 129, 0.45)', color: '#34d399', fontWeight: 700 }}>
+                              LIGHTEST
+                            </span>
+                          )}
+                          {cand.isThinnest && (
+                            <span style={{ fontSize: '0.68rem', padding: '2px 6px', borderRadius: '4px', background: 'rgba(56, 189, 248, 0.18)', border: '1px solid rgba(56, 189, 248, 0.45)', color: '#38bdf8', fontWeight: 700 }}>
+                              THINNEST
+                            </span>
+                          )}
+                          {cand.isParetoOptimal && !cand.isLightest && !cand.isThinnest && (
+                            <span style={{ fontSize: '0.68rem', padding: '2px 6px', borderRadius: '4px', background: 'rgba(168, 85, 247, 0.18)', border: '1px solid rgba(168, 85, 247, 0.45)', color: '#c084fc', fontWeight: 700 }}>
+                              PARETO
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td style={{ padding: '9px 10px' }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline-secondary btn-sm"
+                          style={{ fontSize: '0.72rem', padding: '4px 8px' }}
+                          onClick={() => {
+                            setLayers(
+                              cand.layers.map((l, idx) => ({
+                                id: `pareto-${cand.id}-${idx}`,
+                                materialKey: l.materialKey,
+                                thicknessCm: Number(l.thicknessCm.toFixed(2))
+                              }))
+                            );
+                            setActiveTab('layers');
+                          }}
+                        >
+                          Load Stack into Tab 1
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* SECTION 2: BETA-BREMSSTRAHLUNG SHIELDING TRAP (VTEST-64) */}
+          <div className="panel" style={{ padding: '18px', border: '1px solid rgba(245, 158, 11, 0.35)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+              <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#f59e0b' }}>
+                Beta-Bremsstrahlung Shielding Trap (Low-Z Inner Liner vs Bare High-Z Pb)
+              </h3>
+              <VerificationBadge testId="VTEST-64" label="Katz-Penfold + f_brem" />
+            </div>
+            <p style={{ margin: '0 0 14px 0', fontSize: '0.8rem', color: 'var(--color-text-muted)', lineHeight: 1.5 }}>
+              Stopping high-energy &beta;&minus; particles directly inside high-Z lead (<span style={{ fontFamily: 'monospace' }}>Z = 82</span>) converts up to 12.5&times; more electron kinetic energy into penetrating X-ray bremsstrahlung than stopping them first in low-Z Perspex / PMMA (<span style={{ fontFamily: 'monospace' }}>Z_eff = 6.56</span>).
+            </p>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', marginBottom: '16px' }}>
+              <div className="form-group">
+                <label className="form-label">&beta;&minus; Radionuclide Preset</label>
+                <select
+                  className="form-control"
+                  value={betaPresetIdx}
+                  onChange={e => setBetaPresetIdx(Number(e.target.value))}
+                >
+                  {BETA_SOURCE_PRESETS.map((preset, idx) => (
+                    <option key={preset.id} value={idx}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Activity (GBq)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.001"
+                  className="form-control"
+                  value={betaActivityGBq}
+                  onChange={e => setBetaActivityGBq(Math.max(0.001, Number(e.target.value)))}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Distance (m)</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  className="form-control"
+                  value={betaDistanceM}
+                  onChange={e => setBetaDistanceM(Math.max(0.1, Number(e.target.value)))}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Optional Outer Pb Jacket (mm)</label>
+                <input
+                  type="number"
+                  step="1"
+                  min="0"
+                  max="50"
+                  className="form-control"
+                  value={betaOuterLeadMm}
+                  onChange={e => setBetaOuterLeadMm(Math.max(0, Number(e.target.value)))}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '14px' }}>
+              <div style={{ padding: '14px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.35)' }}>
+                <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#34d399', marginBottom: '8px' }}>
+                  Recommended: PMMA / Perspex (Z_eff = 6.56, &rho; = 1.18 g/cm&sup3;)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '0.8rem' }}>
+                  <div>Katz-Penfold &beta; Range:</div>
+                  <div style={{ fontFamily: 'monospace', fontWeight: 700 }}>{betaPmmaResult.betaRangeMm.toFixed(2)} mm ({betaPmmaResult.betaRangeGcm2.toFixed(3)} g/cm&sup2;)</div>
+                  <div>Bremsstrahlung Yield f_brem:</div>
+                  <div style={{ fontFamily: 'monospace' }}>{(betaPmmaResult.bremsstrahlungFraction * 100).toFixed(3)}%</div>
+                  <div>Effective Photon E_max/3:</div>
+                  <div style={{ fontFamily: 'monospace' }}>{(betaPmmaResult.effectiveBremEnergyMeV * 1000).toFixed(1)} keV</div>
+                  <div>{betaOuterLeadMm > 0 ? `Shielded Dose (${betaOuterLeadMm} mm Pb):` : 'Unshielded Brem Dose Rate:'}</div>
+                  <div style={{ fontFamily: 'monospace', fontWeight: 700, color: '#34d399' }}>{betaPmmaResult.shieldedBremDoseRateUSvHr.toFixed(3)} &mu;Sv/h</div>
+                </div>
+              </div>
+
+              <div style={{ padding: '14px', borderRadius: '8px', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.35)' }}>
+                <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#f87171', marginBottom: '8px' }}>
+                  Trap Warning: Bare Lead Absorber (Z = 82, &rho; = 11.34 g/cm&sup3;)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '0.8rem' }}>
+                  <div>Katz-Penfold &beta; Range:</div>
+                  <div style={{ fontFamily: 'monospace', fontWeight: 700 }}>{betaLeadResult.betaRangeMm.toFixed(3)} mm ({betaLeadResult.betaRangeGcm2.toFixed(3)} g/cm&sup2;)</div>
+                  <div>Bremsstrahlung Yield f_brem:</div>
+                  <div style={{ fontFamily: 'monospace', color: '#f87171' }}>{(betaLeadResult.bremsstrahlungFraction * 100).toFixed(3)}%</div>
+                  <div>Bare Pb / PMMA Ratio:</div>
+                  <div style={{ fontFamily: 'monospace', fontWeight: 700, color: '#f59e0b' }}>
+                    {betaPmmaResult.unshieldedBremDoseRateUSvHr > 0
+                      ? `${(betaLeadResult.unshieldedBremDoseRateUSvHr / betaPmmaResult.unshieldedBremDoseRateUSvHr).toFixed(2)}× excess X-rays`
+                      : 'N/A'}
+                  </div>
+                  <div>Bare Pb Brem Dose Rate:</div>
+                  <div style={{ fontFamily: 'monospace', fontWeight: 700, color: '#f87171' }}>{betaLeadResult.unshieldedBremDoseRateUSvHr.toFixed(3)} &mu;Sv/h</div>
+                </div>
+              </div>
             </div>
           </div>
         </div>

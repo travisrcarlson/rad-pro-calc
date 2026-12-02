@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import VerificationBadge from '../../components/VerificationBadge';
+import { NatoAtp45MessagePanel } from '../../components/NatoAtp45MessagePanel';
 import { AuditDossierModal } from '../../components/AuditDossierModal';
 import { type CalculationDossierPayload } from '../../services/auditDossierService';
 import { localizeSourceInverseSquare } from '../../utils/radiologicalPhysicsKernels';
@@ -870,6 +871,20 @@ export const TacticalGISModule: React.FC = () => {
               }}
             />
           </div>
+
+          <NatoAtp45MessagePanel
+            input={{
+              threatType,
+              incidentName: `TacGIS-${threatType.toUpperCase()}`,
+              latitude: centerLat,
+              longitude: centerLon,
+              windSpeedMps,
+              windFromDeg: windDirectionDeg,
+              stabilityClass: 'D',
+              scaleValue: threatType === 'nuclear' ? 15 : Math.max(1, triangulationResult.estActivityGBq / 1000),
+              isotopeOrAgent: threatType === 'nuclear' ? 'FISSION-MIX' : threatType === 'rdd' ? 'Co-60 / Cs-137 RDD' : 'VX / GB AGENT',
+            }}
+          />
         </div>
       )}
 

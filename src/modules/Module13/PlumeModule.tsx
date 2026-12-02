@@ -5,6 +5,7 @@ import Plot from 'react-plotly.js';
 import { BlockMath, InlineMath } from 'react-katex';
 import { AuditDossierModal } from '../../components/AuditDossierModal';
 import { type CalculationDossierPayload } from '../../services/auditDossierService';
+import { NatoAtp45MessagePanel } from '../../components/NatoAtp45MessagePanel';
 import { useRegulatory } from '../../context/RegulatoryContext';
 import {
   classifyTurnerPasquillStability,
@@ -1128,6 +1129,22 @@ const PlumeModule: React.FC = () => {
                   />
                 </div>
               </div>
+            </div>
+
+            <div style={{ gridColumn: '1 / -1' }}>
+              <NatoAtp45MessagePanel
+                input={{
+                  threatType: 'rdd',
+                  incidentName: sourceFacility || 'Atmospheric Plume Release',
+                  latitude: metLat,
+                  longitude: metLon,
+                  windSpeedMps: windSpeed,
+                  windFromDeg: 240,
+                  stabilityClass: (['A', 'B', 'C', 'D', 'E', 'F'].includes(stability) ? stability : 'D') as 'A' | 'B' | 'C' | 'D' | 'E' | 'F',
+                  scaleValue: Math.max(0.1, releaseRate),
+                  isotopeOrAgent: searchParams.get('isotope') || searchParams.get('nuclide') || 'RADIONUCLIDE-PLUME',
+                }}
+              />
             </div>
           </div>
         )}

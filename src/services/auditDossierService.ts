@@ -366,3 +366,129 @@ export async function openPrintableAuditDossier(
     printWindow.document.close();
   }
 }
+
+export interface SealedAuditDossierRecord {
+  schema: 'radpro.audit-dossier.v1';
+  appName: string;
+  appVersion: string;
+  documentControlNumber: string;
+  generatedAtIso: string;
+  sha256: string;
+  payload: CalculationDossierPayload;
+}
+
+export interface DossierVerificationResult {
+  validFormat: boolean;
+  verified: boolean;
+  reason: string;
+  recordedHash: string;
+  computedHash: string;
+  record?: SealedAuditDossierRecord;
+}
+
+/**
+ * Builds a deterministic, cryptographically sealed JSON dossier record compatible with /verify.
+ */
+export async function buildSealedDossierRecord(
+  payload: CalculationDossierPayload,
+  fixedTimestampIso?: string
+): Promise<SealedAuditDossierRecord> {
+  const generatedAtIso = fixedTimestampIso || new Date().toISOString();
+  const sha256 = await generateDossierHash(payload, generatedAtIso);
+  const documentControlNumber = `RADPRO-DCN-${generatedAtIso.replace(/[^0-9]/g, '').slice(0, 14)}-${sha256.slice(0, 6)}`;
+  return {
+    schema: 'radpro.audit-dossier.v1',
+    appName: APP_NAME,
+    appVersion: APP_VERSION,
+    documentControlNumber,
+    generatedAtIso,
+    sha256,
+    payload
+  };
+}
+
+/**
+ * Downloads a tamper-evident `.radverify.json` sealed dossier record.
+ */
+export async function downloadSealedDossierJson(
+  payload: CalculationDossierPayload,
+  fixedTimestampIso?: string
+): Promise<SealedAuditDossierRecord> {
+  const record = await buildSealedDossierRecord(payload, fixedTimestampIso);
+  const json = JSON.stringify(record, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const safeSlug = payload.reportTitle
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'dossier';
+  link.href = url;
+  link.download = `${safeSlug}.radverify.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  return record;
+}
+
+/**
+ * Verifies a `.radverify.json` sealed dossier string by recomputing the canonical FIPS 180-4 SHA-256 digest.
+ */
+export async function verifySealedDossierJson(rawJson: string): Promise<DossierVerificationResult> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (err: unknown) {
+    return {
+      validFormat: false,
+      verified: false,
+      reason: err instanceof Error ? `Invalid JSON syntax: ${err.message}` : 'Invalid JSON syntax.',
+      recordedHash: '',
+      computedHash: ''
+    };
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    return {
+      validFormat: false,
+      verified: false,
+      reason: 'JSON root must be a SealedAuditDossierRecord object.',
+      recordedHash: '',
+      computedHash: ''
+    };
+  }
+
+  const candidate = parsed as Partial<SealedAuditDossierRecord>;
+  if (
+    candidate.schema !== 'radpro.audit-dossier.v1' ||
+    typeof candidate.sha256 !== 'string' ||
+    typeof candidate.generatedAtIso !== 'string' ||
+    !candidate.payload ||
+    typeof candidate.payload !== 'object'
+  ) {
+    return {
+      validFormat: false,
+      verified: false,
+      reason: 'Missing required fields (schema="radpro.audit-dossier.v1", sha256, generatedAtIso, payload).',
+      recordedHash: typeof candidate.sha256 === 'string' ? candidate.sha256 : '',
+      computedHash: ''
+    };
+  }
+
+  const recordedHash = candidate.sha256.trim().toUpperCase();
+  const computedHash = (await generateDossierHash(candidate.payload, candidate.generatedAtIso)).toUpperCase();
+  const verified = recordedHash.length === 64 && recordedHash === computedHash;
+
+  return {
+    validFormat: true,
+    verified,
+    reason: verified
+      ? 'Cryptographic SHA-256 checksum matches sealed payload, timestamp, and evaluator metadata.'
+      : 'SHA-256 mismatch — dossier payload, timestamp, or evaluator attribution was modified after sealing.',
+    recordedHash,
+    computedHash,
+    record: candidate as SealedAuditDossierRecord
+  };
+}

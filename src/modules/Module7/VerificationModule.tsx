@@ -9,10 +9,15 @@ import {
   type VerificationCategory
 } from '../../utils/vvBenchmarkSuite';
 import { sha256Hex } from '../../utils/cryptoHash';
-import { APP_NAME, APP_VERSION, VV_TOTAL_COUNT } from '../../config/appMetadata';
+import { APP_NAME, APP_VERSION, VV_ANALYTICAL_COUNT, VV_TOTAL_COUNT } from '../../config/appMetadata';
+import {
+  buildSealedDossierRecord,
+  verifySealedDossierJson,
+  type DossierVerificationResult
+} from '../../services/auditDossierService';
 
 type TestCategory = 'All' | VerificationCategory;
-type VerificationTab = 'benchmarks' | 'stress' | 'traceability' | 'iso_matrix' | 'certificate';
+type VerificationTab = 'benchmarks' | 'stress' | 'traceability' | 'iso_matrix' | 'certificate' | 'verifier';
 
 const ISO_STANDARDS_REGISTER = [
   {
@@ -65,7 +70,7 @@ const ISO_STANDARDS_REGISTER = [
     title: 'General requirements for the competence of testing and calibration laboratories (Control of Data & Measurement Uncertainty)',
     domain: 'Laboratory QA & Software Validation',
     modules: 'Module 34 (V&V Engine), Audit Dossier Service (All Modules)',
-    verificationId: 'VTEST-01 to VTEST-61, STRESS-01 to STRESS-08',
+    verificationId: `VTEST-01 to VTEST-${VV_ANALYTICAL_COUNT}, STRESS-01 to STRESS-08`,
     implementation: `${VV_TOTAL_COUNT} automated deterministic verification vectors executing real production solvers plus tamper-evident SHA-256 calculation dossiers with GUM uncertainty budgets.`,
     status: 'ALIGNED'
   },
@@ -83,7 +88,7 @@ const ISO_STANDARDS_REGISTER = [
     title: 'Quantities and units — Part 10: Atomic and nuclear physics',
     domain: 'SI Metrology & Unit Traceability',
     modules: 'Global Regulatory Context & All 35 Calculation Modules',
-    verificationId: 'VTEST-01 to VTEST-61',
+    verificationId: `VTEST-01 to VTEST-${VV_ANALYTICAL_COUNT}`,
     implementation: 'Standardized SI nomenclature (Bq, Gy, Sv, keV, MeV, barns, n·cm⁻²·s⁻¹) with traceable dual SI / US Customary conversion factors.',
     status: 'ALIGNED'
   },
@@ -129,7 +134,7 @@ const VerificationModule: React.FC = () => {
   const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<VerificationTab>(() => {
     const tabParam = searchParams.get('tab') as VerificationTab;
-    return tabParam && ['benchmarks', 'stress', 'traceability', 'iso_matrix', 'certificate'].includes(tabParam)
+    return tabParam && ['benchmarks', 'stress', 'traceability', 'iso_matrix', 'certificate', 'verifier'].includes(tabParam)
       ? tabParam
       : 'benchmarks';
   });
@@ -150,6 +155,12 @@ const VerificationModule: React.FC = () => {
   const [rsoName, setRsoName] = useState<string>('Radiation Safety Officer (RSO / TMS)');
   const [facilityName, setFacilityName] = useState<string>('Radiological Dosimetry & Engineering Facility');
 
+  // Cryptographic SHA-256 Dossier Verifier State
+  const [verifierJsonText, setVerifierJsonText] = useState<string>('');
+  const [verifierResult, setVerifierResult] = useState<DossierVerificationResult | null>(null);
+  const [verifierError, setVerifierError] = useState<string | null>(null);
+  const verifierFileRef = React.useRef<HTMLInputElement | null>(null);
+
   const searchKey = searchParams.toString();
   const [prevSearchKey, setPrevSearchKey] = useState<string | null>(null);
   if (searchKey !== prevSearchKey) {
@@ -161,7 +172,7 @@ const VerificationModule: React.FC = () => {
       setExpandedTestIds(new Set([testParam]));
     }
     const tabParam = searchParams.get('tab') as VerificationTab;
-    if (tabParam && ['benchmarks', 'stress', 'traceability', 'iso_matrix', 'certificate'].includes(tabParam)) {
+    if (tabParam && ['benchmarks', 'stress', 'traceability', 'iso_matrix', 'certificate', 'verifier'].includes(tabParam)) {
       setActiveTab(tabParam);
     }
   }
@@ -505,6 +516,13 @@ const VerificationModule: React.FC = () => {
           style={{ fontWeight: 600, padding: '6px 14px' }}
         >
           SQA Verification Report &amp; Sign-Off
+        </button>
+        <button
+          className={`btn btn-sm ${activeTab === 'verifier' ? 'btn-primary' : 'btn-outline-secondary'}`}
+          onClick={() => setActiveTab('verifier')}
+          style={{ fontWeight: 600, padding: '6px 14px' }}
+        >
+          SHA-256 Dossier Verifier
         </button>
       </div>
 
@@ -1069,6 +1087,238 @@ const VerificationModule: React.FC = () => {
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: SHA-256 DOSSIER VERIFIER */}
+      {activeTab === 'verifier' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div className="panel" style={{ padding: '20px', border: '1px solid rgba(56, 189, 248, 0.35)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
+              <div>
+                <h2 style={{ margin: '0 0 6px 0', fontSize: '1.15rem', color: '#38bdf8' }}>
+                  Cryptographic Audit Dossier Integrity Verifier (SHA-256 / FIPS 180-4)
+                </h2>
+                <p style={{ margin: 0, fontSize: '0.84rem', color: '#94a3b8', maxWidth: '820px', lineHeight: 1.5 }}>
+                  Recompute and validate the deterministic SHA-256 fingerprint of any exported <code>.radverify.json</code> sealed calculation dossier. Any 1-character change to inputs, statutory limits, evaluator metadata, or results is immediately detected.
+                </p>
+              </div>
+              <span style={{ fontSize: '0.72rem', fontFamily: 'monospace', padding: '4px 10px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.14)', border: '1px solid rgba(16, 185, 129, 0.4)', color: '#10b981', fontWeight: 700 }}>
+                Web Crypto API // Local Zero-Trust
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
+              <input
+                ref={verifierFileRef}
+                type="file"
+                accept=".json,.radverify.json"
+                style={{ display: 'none' }}
+                onChange={async e => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  try {
+                    const text = await file.text();
+                    setVerifierJsonText(text);
+                    setVerifierError(null);
+                    const res = await verifySealedDossierJson(text);
+                    setVerifierResult(res);
+                  } catch (err) {
+                    setVerifierError(err instanceof Error ? err.message : 'Unable to read dossier file.');
+                    setVerifierResult(null);
+                  } finally {
+                    e.target.value = '';
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-outline-secondary btn-sm"
+                onClick={() => verifierFileRef.current?.click()}
+              >
+                Upload .radverify.json File
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={async () => {
+                  try {
+                    setVerifierError(null);
+                    const sample = await buildSealedDossierRecord({
+                      reportTitle: 'Sample Peer-Review Dose Verification Dossier',
+                      moduleName: 'Module 33: NL ANVS / Bbs Verification Sample',
+                      statuteCitation: 'NL ANVS / Bbs (Stb. 2017, 404) & ISO/IEC 17025',
+                      verificationTestId: 'VTEST-61 / VTEST-62 / VTEST-65',
+                      operatorName: chpName,
+                      operatorCredentials: 'CHP / SBD Level 4A',
+                      facility: facilityName,
+                      notes: 'Generated live inside /verify Cryptographic Integrity Verifier.',
+                      formulaDescription: 'N_{Re,inh} = A \\cdot e_{inh}(50)',
+                      inputs: [{ label: 'Nuclide & Activity', value: '50 MBq I-131 (Type F)' }],
+                      outputs: [{ label: 'Lab Tier', value: 'C-Laboratory (0.550 Re_inh)', status: 'PASS' }],
+                    });
+                    const json = JSON.stringify(sample, null, 2);
+                    setVerifierJsonText(json);
+                    const res = await verifySealedDossierJson(json);
+                    setVerifierResult(res);
+                  } catch (err) {
+                    setVerifierError(err instanceof Error ? err.message : 'Failed to generate live sample.');
+                  }
+                }}
+              >
+                Generate &amp; Verify Live Sample Dossier
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ background: 'rgba(239, 68, 68, 0.16)', border: '1px solid rgba(239, 68, 68, 0.45)', color: '#f87171', fontWeight: 600 }}
+                onClick={async () => {
+                  try {
+                    setVerifierError(null);
+                    let baseObj: Record<string, unknown>;
+                    if (verifierJsonText.trim()) {
+                      baseObj = JSON.parse(verifierJsonText) as Record<string, unknown>;
+                    } else {
+                      baseObj = (await buildSealedDossierRecord({
+                        reportTitle: 'Sample Peer-Review Dose Verification Dossier',
+                        moduleName: 'Module 33: NL ANVS / Bbs Verification Sample',
+                        statuteCitation: 'NL ANVS / Bbs (Stb. 2017, 404) & ISO/IEC 17025',
+                        verificationTestId: 'VTEST-61 / VTEST-62 / VTEST-65',
+                        operatorName: chpName,
+                        operatorCredentials: 'CHP / SBD Level 4A',
+                        facility: facilityName,
+                        notes: 'Generated live inside /verify Cryptographic Integrity Verifier.',
+                        formulaDescription: 'N_{Re,inh} = A \\cdot e_{inh}(50)',
+                        inputs: [{ label: 'Nuclide & Activity', value: '50 MBq I-131 (Type F)' }],
+                        outputs: [{ label: 'Lab Tier', value: 'C-Laboratory (0.550 Re_inh)', status: 'PASS' }],
+                      })) as unknown as Record<string, unknown>;
+                    }
+                    const payload = baseObj.payload as { outputs?: Array<{ value: string }> } | undefined;
+                    if (payload?.outputs && payload.outputs.length > 0) {
+                      payload.outputs[0] = {
+                        ...payload.outputs[0],
+                        value: `${payload.outputs[0].value} [TAMPERED]`,
+                      };
+                    } else {
+                      baseObj.tamperProbe = 'modified';
+                    }
+                    const tamperedJson = JSON.stringify(baseObj, null, 2);
+                    setVerifierJsonText(tamperedJson);
+                    const res = await verifySealedDossierJson(tamperedJson);
+                    setVerifierResult(res);
+                  } catch (err) {
+                    setVerifierError(err instanceof Error ? err.message : 'Unable to simulate tamper on current JSON.');
+                  }
+                }}
+              >
+                Simulate 1-Char Tamper
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ background: 'rgba(16, 185, 129, 0.16)', border: '1px solid rgba(16, 185, 129, 0.45)', color: '#34d399', fontWeight: 700 }}
+                disabled={!verifierJsonText.trim()}
+                onClick={async () => {
+                  try {
+                    setVerifierError(null);
+                    const res = await verifySealedDossierJson(verifierJsonText);
+                    setVerifierResult(res);
+                  } catch (err) {
+                    setVerifierError(err instanceof Error ? err.message : 'Verification failed.');
+                  }
+                }}
+              >
+                Verify Pasted JSON
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline-secondary btn-sm"
+                onClick={() => {
+                  setVerifierJsonText('');
+                  setVerifierResult(null);
+                  setVerifierError(null);
+                }}
+              >
+                Clear
+              </button>
+            </div>
+
+            <textarea
+              value={verifierJsonText}
+              onChange={e => setVerifierJsonText(e.target.value)}
+              rows={11}
+              placeholder="Paste any .radverify.json sealed dossier record here, upload a file, or click 'Generate & Verify Live Sample Dossier'..."
+              style={{
+                width: '100%',
+                background: '#050911',
+                color: '#cbd5e1',
+                fontFamily: 'monospace',
+                fontSize: '0.78rem',
+                padding: '12px',
+                borderRadius: '6px',
+                border: '1px solid var(--color-border)',
+                lineHeight: 1.45,
+                resize: 'vertical',
+              }}
+            />
+
+            {verifierError && (
+              <div style={{ marginTop: '12px', padding: '12px', borderRadius: '6px', background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.5)', color: '#fca5a5', fontSize: '0.84rem' }}>
+                {verifierError}
+              </div>
+            )}
+
+            {verifierResult && (
+              <div
+                style={{
+                  marginTop: '14px',
+                  padding: '16px',
+                  borderRadius: '8px',
+                  background: verifierResult.verified ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)',
+                  border: verifierResult.verified ? '1px solid rgba(16, 185, 129, 0.55)' : '1px solid rgba(239, 68, 68, 0.55)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                  <span style={{ fontWeight: 800, fontSize: '1.0rem', color: verifierResult.verified ? '#10b981' : '#f87171', fontFamily: 'monospace' }}>
+                    {verifierResult.verified
+                      ? 'VERIFIED — SHA-256 INTEGRITY CONFIRMED'
+                      : 'TAMPER DETECTED — SHA-256 MISMATCH'}
+                  </span>
+                  {verifierResult.record && (
+                    <span style={{ fontSize: '0.75rem', fontFamily: 'monospace', color: '#94a3b8' }}>
+                      DCN: {verifierResult.record.documentControlNumber}
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ fontSize: '0.83rem', color: '#e2e8f0', marginBottom: '10px' }}>
+                  {verifierResult.reason}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px', fontFamily: 'monospace', fontSize: '0.75rem' }}>
+                  <div style={{ padding: '10px', borderRadius: '6px', background: 'rgba(2, 6, 23, 0.7)', border: '1px solid rgba(148, 163, 184, 0.2)' }}>
+                    <div style={{ color: '#94a3b8', marginBottom: '4px' }}>Recorded SHA-256</div>
+                    <div style={{ color: '#38bdf8', wordBreak: 'break-all' }}>{verifierResult.recordedHash || 'N/A'}</div>
+                  </div>
+                  <div style={{ padding: '10px', borderRadius: '6px', background: 'rgba(2, 6, 23, 0.7)', border: '1px solid rgba(148, 163, 184, 0.2)' }}>
+                    <div style={{ color: '#94a3b8', marginBottom: '4px' }}>Recomputed SHA-256</div>
+                    <div style={{ color: verifierResult.verified ? '#10b981' : '#f87171', wordBreak: 'break-all' }}>
+                      {verifierResult.computedHash || 'N/A'}
+                    </div>
+                  </div>
+                </div>
+
+                {verifierResult.record && (
+                  <div style={{ marginTop: '10px', fontSize: '0.78rem', color: '#cbd5e1', display: 'flex', flexWrap: 'wrap', gap: '14px' }}>
+                    <span><strong>Module:</strong> {verifierResult.record.payload.moduleName}</span>
+                    <span><strong>Report:</strong> {verifierResult.record.payload.reportTitle}</span>
+                    <span><strong>Timestamp:</strong> {verifierResult.record.generatedAtIso}</span>
+                    <span><strong>V&amp;V Ref:</strong> {verifierResult.record.payload.verificationTestId}</span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -16,6 +16,9 @@ import {
   parseOrtecSpeOrCsv,
   runMariscottiPeakSearch,
   generateSampleAnsiN42Xml,
+  SAMPLE_SPECTRUM_PRESETS,
+  generateSampleSpectrumFile,
+  type SampleSpectrumPresetId,
   type IngestedSpectrum
 } from '../../utils/spectrumAndSurveyParsers';
 
@@ -223,6 +226,7 @@ const SpectroscopyModule: React.FC = () => {
 
   const [idToleranceKeV, setIdToleranceKeV] = useState<number>(5.0);
   const [isDossierOpen, setIsDossierOpen] = useState<boolean>(false);
+  const [selectedSamplePresetId, setSelectedSamplePresetId] = useState<SampleSpectrumPresetId>('industrial_co60_cs137');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const searchKey = searchParams.toString();
@@ -708,7 +712,7 @@ const SpectroscopyModule: React.FC = () => {
             </p>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
             <input
               ref={fileInputRef}
               type="file"
@@ -730,6 +734,55 @@ const SpectroscopyModule: React.FC = () => {
             >
               📥 Load Reference ANSI N42.42 RIID File
             </button>
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', background: 'rgba(255,255,255,0.03)', padding: '4px 8px', borderRadius: '6px', border: '1px solid rgba(148,163,184,0.22)' }}>
+              <select
+                className="form-control"
+                style={{ fontSize: '0.76rem', padding: '4px 8px', width: '250px' }}
+                value={selectedSamplePresetId}
+                onChange={e => setSelectedSamplePresetId(e.target.value as SampleSpectrumPresetId)}
+                aria-label="Benchmark Field Spectrum Preset"
+              >
+                {SAMPLE_SPECTRUM_PRESETS.map(p => (
+                  <option key={p.id} value={p.id}>{p.label}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ fontSize: '0.76rem', padding: '5px 10px' }}
+                onClick={() => {
+                  setIngestError(null);
+                  const sample = generateSampleSpectrumFile(selectedSamplePresetId);
+                  const parsed =
+                    sample.format === 'n42'
+                      ? parseAnsiN42Xml(sample.content, sample.fileName)
+                      : parseOrtecSpeOrCsv(sample.content, sample.fileName);
+                  setIngestedSpectrum(parsed);
+                }}
+              >
+                Load Benchmark Sample
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ fontSize: '0.76rem', padding: '5px 10px' }}
+                onClick={() => {
+                  const sample = generateSampleSpectrumFile(selectedSamplePresetId);
+                  const mime = sample.format === 'n42' ? 'application/xml;charset=utf-8' : 'text/plain;charset=utf-8';
+                  const blob = new Blob([sample.content], { type: mime });
+                  const url = URL.createObjectURL(blob);
+                  const link = document.createElement('a');
+                  link.href = url;
+                  link.download = sample.fileName;
+                  document.body.appendChild(link);
+                  link.click();
+                  document.body.removeChild(link);
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                Download Sample File
+              </button>
+            </div>
             <button
               className="btn btn-secondary"
               style={{ fontSize: '0.8rem', padding: '7px 14px' }}

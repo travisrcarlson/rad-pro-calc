@@ -6,7 +6,7 @@
  *   2. Interactive QA Verification Engine (`Module 34` -> `src/modules/Module7/VerificationModule.tsx`)
  *   3. Inline Module Verification Badges (`src/components/VerificationBadge.tsx`)
  *
- * Every analytical vector (`VTEST-01`..`VTEST-62`) and numerical boundary check (`STRESS-01`..`STRESS-08`)
+ * Every analytical vector (`VTEST-01`..`VTEST-67`) and numerical boundary check (`STRESS-01`..`STRESS-08`)
  * executes REAL production TypeScript exports from `src/utils/*` and `src/services/*` — zero constant
  * shadow lambdas or self-comparing tautologies.
  */
@@ -79,7 +79,12 @@ import {
   computeISO4037AirKermaToHStar10MSvHr,
   computeGUMUncertaintyBudget,
   computeDutchBbsRadiotoxicity,
-  evaluateDutchBbsExemption
+  evaluateDutchBbsExemption,
+  evaluateDutchBbsMixture,
+  evaluateBetaBremsstrahlungShielding,
+  computeAnvsSiteBoundaryMID,
+  computeNatoAtp45DownwindHazard,
+  optimizeShieldingParetoStacks
 } from './radiologicalPhysicsKernels.ts';
 
 export type VerificationCategory =
@@ -1799,6 +1804,174 @@ export function runAllVerificationBenchmarks(): VerificationTestRecord[] {
         computedDisplay: `${(i131Res.decayTimeToExemptDays ?? 0).toFixed(4)} d (A/A_ex=${i131Res.activityRatio.toFixed(1)}×, Cs-137=${csRes.isExempt ? 'EXEMPT' : 'LICENSED'})`,
         tolerancePct: 0.01,
         notes: 'Verifies NL Bbs Bijlage 3 moderate-quantity exemption thresholds and decay-in-storage hold-time kinetics via evaluateDutchBbsExemption.'
+      })
+    );
+  }
+
+  // VTEST-63: NL Bbs Multi-Nuclide Mixture Sum-of-Fractions & Mixed-Waste Bisection Hold Time
+  {
+    const mixItems = [
+      { symbol: 'I-131', activityBq: 2.0e7, lungClass: 'F' as const, handlingFactor: 1.0, halfLifeSecondsOverride: 8.0252 * 86400 },
+      { symbol: 'P-32', activityBq: 1.0e7, lungClass: 'M' as const, handlingFactor: 1.0, halfLifeSecondsOverride: 14.268 * 86400 }
+    ];
+    const mixRes = evaluateDutchBbsMixture(mixItems, 10);
+    // Solve expected analytical sum-of-fractions: 20*2^(-t/8.0252) + 100*2^(-t/14.268) = 1.0
+    let tLow = 0;
+    let tHigh = 365;
+    for (let i = 0; i < 64; i++) {
+      const m = 0.5 * (tLow + tHigh);
+      const val = 20.0 * Math.pow(2, -m / 8.0252) + 100.0 * Math.pow(2, -m / 14.268);
+      if (val > 1.0) tLow = m;
+      else tHigh = m;
+    }
+    const gatesValid =
+      Math.abs(mixRes.sumActivityFraction - 120.0) < 1e-6 &&
+      mixRes.governingNuclideAtClearance === 'P-32' &&
+      !mixRes.isExempt &&
+      mixRes.decayTimeToExemptDays !== null;
+
+    tests.push(
+      buildRecord({
+        id: 'VTEST-63',
+        name: 'Netherlands Bbs Mixture Sum-of-Fractions & Mixed-Waste Hold Time',
+        module: 'Module 33 (NL ANVS / Bbs Mixture Compliance)',
+        category: 'Decay & Internal',
+        standard: 'NL Bbs Art. 3.17 / Bijlage 3 Mixture Rule & EU 2013/59/Euratom Annex VII',
+        standardDoc: 'Mixed I-131 (20 MBq) + P-32 (10 MBq) in 10 g — Governing Decay Bisection',
+        formulaKatex:
+          '\\sum_i \\frac{A_i e^{-\\lambda_i t^*}}{A_{\\text{ex},i}} = 1.0 \\implies t^* = 94.91\\,\\text{d}',
+        inputsDesc: 'I-131 (20 MBq, T½=8.0252 d) + P-32 (10 MBq, T½=14.268 d) in 10 g',
+        expectedValue: tHigh,
+        expectedUnits: 'days',
+        expectedDisplay: `${tHigh.toFixed(4)} d (Σ A/A_ex = 120.0, P-32 governs)`,
+        computedValue: gatesValid && mixRes.decayTimeToExemptDays !== null ? mixRes.decayTimeToExemptDays : Number.NaN,
+        computedDisplay: `${(mixRes.decayTimeToExemptDays ?? 0).toFixed(4)} d (Σ=${mixRes.sumActivityFraction.toFixed(1)}×, Gov=${mixRes.governingNuclideAtClearance})`,
+        tolerancePct: 0.01,
+        notes: 'Validates multi-nuclide Bbs sum-of-fractions mixture classification and 64-step bisection decay-in-storage hold time via evaluateDutchBbsMixture.'
+      })
+    );
+  }
+
+  // VTEST-64: Beta-Bremsstrahlung Shielding Trap Ratio (PMMA Z_eff=6.56 vs Lead Z=82)
+  {
+    const pmmaRes = evaluateBetaBremsstrahlungShielding(1.71, 1.0, 0.5, 6.56, 1.18, 0);
+    const pbRes = evaluateBetaBremsstrahlungShielding(1.71, 1.0, 0.5, 82.0, 11.34, 0);
+    const yieldRatio = pbRes.unshieldedBremDoseRateUSvHr / Math.max(1e-12, pmmaRes.unshieldedBremDoseRateUSvHr);
+    const expectedRatio = 82.0 / 6.56; // 12.5000
+
+    tests.push(
+      buildRecord({
+        id: 'VTEST-64',
+        name: 'P-32 Beta-Bremsstrahlung Suppression Ratio (PMMA Liner vs Bare Lead)',
+        module: 'Module 14 (Shielding — Beta-Bremsstrahlung Trap)',
+        category: 'Radiometry',
+        standard: 'Katz-Penfold Range & Radiative Bremsstrahlung Scaling (f_brem ≈ 3.5×10⁻⁴ Z E_max)',
+        standardDoc: 'Low-Z Inner Stopper Design for Pure β⁻ Sources (P-32, E_max = 1.71 MeV)',
+        formulaKatex:
+          '\\frac{\\dot{H}_{\\text{brem}}(\\text{Pb})}{\\dot{H}_{\\text{brem}}(\\text{PMMA})} = \\frac{Z_{\\text{Pb}}}{Z_{\\text{eff,PMMA}}} = \\frac{82}{6.56} = 12.5000',
+        inputsDesc: 'P-32 (1.0 GBq, E_max = 1.71 MeV @ 0.5 m): PMMA (Z=6.56) vs Pb (Z=82)',
+        expectedValue: expectedRatio,
+        expectedUnits: '× reduction',
+        expectedDisplay: `${expectedRatio.toFixed(4)}× (R_β,PMMA = ${pmmaRes.betaRangeMm.toFixed(2)} mm)`,
+        computedValue: pmmaRes.betaRangeMm > 6.0 ? yieldRatio : Number.NaN,
+        computedDisplay: `${yieldRatio.toFixed(4)}× (PMMA=${pmmaRes.unshieldedBremDoseRateUSvHr.toFixed(2)} vs Pb=${pbRes.unshieldedBremDoseRateUSvHr.toFixed(2)} µSv/h)`,
+        tolerancePct: 0.01,
+        notes: 'Verifies radiative bremsstrahlung reduction using low-Z PMMA inner absorber via evaluateBetaBremsstrahlungShielding.'
+      })
+    );
+  }
+
+  // VTEST-65: Dutch ANVS Site-Boundary Maximaal Individuele Dosis (MID)
+  {
+    const midRes = computeAnvsSiteBoundaryMID(500, 10, 2000, 0.25, 0.20, 0.10);
+    // H_fence = (500 / 100) * 0.10 = 0.5 µSv/h -> 0.5 * 2000 * 0.25 * 0.20 = 50 µSv/yr = 0.0500 mSv/yr
+    const gatesValid = midRes.isBelowMID && !midRes.isBelowTriviality && Math.abs(midRes.utilizationPctOfMID - 50.0) < 1e-6;
+
+    tests.push(
+      buildRecord({
+        id: 'VTEST-65',
+        name: 'ANVS Site-Boundary Maximaal Individuele Dosis (MID <= 0.1 mSv/yr)',
+        module: 'Module 33 (NL ANVS Site-Boundary MID Calculator)',
+        category: 'Radiometry',
+        standard: 'NL Bbs Art. 2.1 / ANVS Vergunningen (MID = 0.1 mSv/yr, Triviality = 10 µSv/yr)',
+        standardDoc: 'Workload-Occupancy-Use Factor Perimeter Integration',
+        formulaKatex:
+          '\\text{MID} = \\frac{\\dot{H}_{1\\text{m}} \\cdot T_{\\text{sh}}}{r^2} \\cdot h \\cdot U \\cdot T = 0.0500\\,\\text{mSv/yr}',
+        inputsDesc: '500 µSv/h @ 1 m, r = 10 m, 2000 h/yr, U = 0.25, T = 0.20, Shield T_sh = 0.10',
+        expectedValue: 0.05,
+        expectedUnits: 'mSv/yr',
+        expectedDisplay: '0.0500 mSv/yr (50.0% of 0.1 mSv/yr MID limit)',
+        computedValue: gatesValid ? midRes.midMSvPerYr : Number.NaN,
+        computedDisplay: `${midRes.midMSvPerYr.toFixed(4)} mSv/yr (${midRes.utilizationPctOfMID.toFixed(1)}% MID)`,
+        tolerancePct: 0.001,
+        notes: 'Verifies ANVS site-boundary MID and 10 µSv/yr triviality threshold logic via computeAnvsSiteBoundaryMID.'
+      })
+    );
+  }
+
+  // VTEST-66: NATO ATP-45 / STANAG 2103 Downwind Hazard Corridor & Bearing
+  {
+    const natoRes = computeNatoAtp45DownwindHazard('nuclear', 5.0, 240, 'D', 15.0);
+    const expectedDownwind = 60.0; // (240 + 180) % 360
+    const gatesValid =
+      natoRes.halfAngleDeg === 20 &&
+      Math.abs(natoRes.leftRadialDeg - 40) < 1e-6 &&
+      Math.abs(natoRes.rightRadialDeg - 80) < 1e-6 &&
+      natoRes.zone2DownwindKm > natoRes.zone1RadiusKm;
+
+    tests.push(
+      buildRecord({
+        id: 'VTEST-66',
+        name: 'NATO ATP-45 / STANAG 2103 Downwind Hazard Corridor & Radial Sector',
+        module: 'Module 10 / 13 (Tactical GIS & Atmospheric Plume)',
+        category: 'Atmospheric',
+        standard: 'NATO ATP-45(F) / STANAG 2103 Warning and Reporting Procedures',
+        standardDoc: 'Wind-From 240° (5.0 m/s, Class D) -> Downwind Axis 060° ± 20° (040°–080°)',
+        formulaKatex:
+          '\\theta_{\\text{down}} = (240^\\circ + 180^\\circ)\\bmod 360^\\circ = 60^\\circ,\\quad [40^\\circ, 80^\\circ]',
+        inputsDesc: 'Nuclear event, wind from 240° at 5.0 m/s (18 km/h), Pasquill Class D',
+        expectedValue: expectedDownwind,
+        expectedUnits: 'deg',
+        expectedDisplay: '60.00° downwind (sector 040°–080°, ±20°)',
+        computedValue: gatesValid ? natoRes.downwindBearingDeg : Number.NaN,
+        computedDisplay: `${natoRes.downwindBearingDeg.toFixed(2)}° (sector ${String(natoRes.leftRadialDeg).padStart(3, '0')}°–${String(natoRes.rightRadialDeg).padStart(3, '0')}°)`,
+        tolerancePct: 0.001,
+        notes: 'Validates NATO ATP-45 wind-origin to downwind-corridor bearing and stability/wind-speed safety sector half-angle.'
+      })
+    );
+  }
+
+  // VTEST-67: Multi-Layer Shielding Pareto Mass & Thickness Optimizer
+  {
+    const stacks = optimizeShieldingParetoStacks(0.6617, 1000.0, 0.0, 10.0, 'GP_ANS643');
+    const tungsten = stacks.find(s => s.id === 'single-tungsten');
+    const lead = stacks.find(s => s.id === 'single-lead');
+    const allMeetTarget = stacks.length >= 7 && stacks.every(s => s.totalResidualUSvHr <= 10.05);
+    const massConsistency =
+      !!tungsten &&
+      Math.abs(tungsten.arealDensityKgM2 - tungsten.totalThicknessCm * 19.25 * 10.0) < 2.5 &&
+      !!lead &&
+      tungsten.totalThicknessCm < lead.totalThicknessCm &&
+      tungsten.isThinnest;
+
+    tests.push(
+      buildRecord({
+        id: 'VTEST-67',
+        name: 'Multi-Layer Gamma Pareto Shielding Optimizer (Thickness vs Areal Mass)',
+        module: 'Module 14 (Shielding — Pareto Optimizer)',
+        category: 'Radiometry',
+        standard: 'NIST XCOM + ANSI/ANS-6.4.3 GP Buildup Multi-Objective Optimization',
+        standardDoc: '0.6617 MeV (Cs-137), 1000 -> 10 µSv/h Target: Tungsten Thinnest vs Lead/Concrete',
+        formulaKatex:
+          '\\sigma_A = \\sum_k 10\\,\\rho_k x_k\\,[\\text{kg/m}^2], \\quad \\dot{H}_{\\text{res}}(x^*) \\le 10\\,\\mu\\text{Sv/h}',
+        inputsDesc: 'Cs-137 (0.6617 MeV), 1000 µSv/h gamma -> 10 µSv/h target across 7 engineering stacks',
+        expectedValue: 10.0,
+        expectedUnits: 'µSv/h residual <= target',
+        expectedDisplay: 'Residual <= 10.00 µSv/h (Tungsten thinnest; mass consistent)',
+        computedValue: allMeetTarget && massConsistency && tungsten ? tungsten.totalResidualUSvHr : Number.NaN,
+        computedDisplay: `W=${tungsten?.totalThicknessCm.toFixed(2)} cm (${tungsten?.arealDensityKgM2.toFixed(1)} kg/m², res=${tungsten?.totalResidualUSvHr.toFixed(2)} µSv/h)`,
+        tolerancePct: 2.0,
+        notes: 'Verifies multi-stack broad-beam Pareto solver convergence, physical areal density calculation, and Tungsten minimum-thickness ranking.'
       })
     );
   }

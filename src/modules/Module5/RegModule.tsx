@@ -8,7 +8,10 @@ import { CANONICAL_NUCLIDE_REGISTRY } from '../../utils/canonicalNuclidePhysics'
 import {
   computeDutchBbsRadiotoxicity,
   evaluateDutchBbsExemption,
-  NL_BBS_BIJLAGE3_EXEMPTION_TABLE
+  NL_BBS_BIJLAGE3_EXEMPTION_TABLE,
+  evaluateDutchBbsMixture,
+  computeAnvsSiteBoundaryMID,
+  type DutchBbsMixtureItem
 } from '../../utils/radiologicalPhysicsKernels';
 
 interface Level4AScenarioPreset {
@@ -159,6 +162,29 @@ const RegModule: React.FC = () => {
   const [bbsHandlingFactor, setBbsHandlingFactor] = useState<number>(1.0);
   const [bbsSampleMassG, setBbsSampleMassG] = useState<number>(100);
 
+  // Multi-Nuclide Mixture & Mixed-Waste Sum-of-Fractions State (VTEST-63)
+  interface MixtureRowState {
+    id: string;
+    symbol: string;
+    activityMBq: number;
+    lungClass: 'F' | 'M' | 'S';
+    handlingFactor: number;
+  }
+  const [mixtureRows, setMixtureRows] = useState<MixtureRowState[]>([
+    { id: 'mix-1', symbol: 'I-131', activityMBq: 20, lungClass: 'F', handlingFactor: 1.0 },
+    { id: 'mix-2', symbol: 'P-32', activityMBq: 10, lungClass: 'M', handlingFactor: 1.0 },
+    { id: 'mix-3', symbol: 'Tc-99m', activityMBq: 50, lungClass: 'F', handlingFactor: 1.0 }
+  ]);
+  const [mixtureMassGrams, setMixtureMassGrams] = useState<number>(500);
+
+  // ANVS Site-Boundary MID Calculator State (VTEST-65)
+  const [midRateAt1mUSvHr, setMidRateAt1mUSvHr] = useState<number>(500);
+  const [midFenceDistM, setMidFenceDistM] = useState<number>(10);
+  const [midAnnualHours, setMidAnnualHours] = useState<number>(2000);
+  const [midUseFactor, setMidUseFactor] = useState<number>(0.25);
+  const [midOccupancyT, setMidOccupancyT] = useState<number>(0.20);
+  const [midShieldTrans, setMidShieldTrans] = useState<number>(0.10);
+
   const bbsNuclidesList = useMemo(
     () => Object.values(CANONICAL_NUCLIDE_REGISTRY).sort((a, b) => a.symbol.localeCompare(b.symbol)),
     []
@@ -177,6 +203,27 @@ const RegModule: React.FC = () => {
   const bbsExemption = useMemo(
     () => evaluateDutchBbsExemption(bbsNuclide, bbsActivityBq, bbsSampleMassG),
     [bbsNuclide, bbsActivityBq, bbsSampleMassG]
+  );
+  const bbsMixtureResult = useMemo(() => {
+    const items: DutchBbsMixtureItem[] = mixtureRows.map(r => ({
+      symbol: r.symbol,
+      activityBq: Math.max(0, r.activityMBq) * 1e6,
+      lungClass: r.lungClass,
+      handlingFactor: r.handlingFactor
+    }));
+    return evaluateDutchBbsMixture(items, mixtureMassGrams);
+  }, [mixtureRows, mixtureMassGrams]);
+  const anvsMidResult = useMemo(
+    () =>
+      computeAnvsSiteBoundaryMID(
+        midRateAt1mUSvHr,
+        midFenceDistM,
+        midAnnualHours,
+        midUseFactor,
+        midOccupancyT,
+        midShieldTrans
+      ),
+    [midRateAt1mUSvHr, midFenceDistM, midAnnualHours, midUseFactor, midOccupancyT, midShieldTrans]
   );
 
   // Dynamic Framework Limits
@@ -239,12 +286,12 @@ const RegModule: React.FC = () => {
     reportTitle: `Regulatory Dose Compliance & Lab Classification Dossier — ${currentFramework.name}`,
     moduleName: 'Module 33: Regulatory Compliance, ALARA & NL Bbs Classification',
     statuteCitation: `${currentFramework.name} (${currentFramework.citation})`,
-    verificationTestId: 'VTEST-01 / VTEST-61 / VTEST-62',
+    verificationTestId: 'VTEST-01 / VTEST-61 / VTEST-62 / VTEST-63 / VTEST-65',
     operatorName: '',
     operatorCredentials: '',
     facility: '',
-    notes: `Workforce ALARA & statutory evaluation (${workers.length} illustrative records): Whole Body (${activeLimits.TEDE} mSv), Lens of Eye (${activeLimits.LDE} mSv), Shallow Extremities (${activeLimits.SDE} mSv). NL Bbs lab check: ${bbsActivity} ${bbsActivityUnit} ${bbsNuclide} (${bbsLabResult.reInhEffective.toPrecision(3)} Re_inh eff., ${bbsLabResult.labClass}; Bijlage 3 in ${bbsSampleMassG} g: ${bbsExemption.regulatoryStatus}).`,
-    formulaDescription: 'R_{\\text{ALARA}} = \\max\\left(\\frac{\\text{TEDE}}{\\text{Limit}_{\\text{WB}}}, \\frac{\\text{LDE}}{\\text{Limit}_{\\text{Eye}}}, \\frac{\\text{SDE}}{\\text{Limit}_{\\text{Ext}}}\\right), \\quad N_{\\text{Re,inh}} = \\frac{A \\cdot e_{\\text{inh}}(50)}{f_{\\text{hand}}}',
+    notes: `Workforce ALARA & statutory evaluation (${workers.length} illustrative records): Whole Body (${activeLimits.TEDE} mSv), Lens of Eye (${activeLimits.LDE} mSv), Shallow Extremities (${activeLimits.SDE} mSv). NL Bbs single check: ${bbsActivity} ${bbsActivityUnit} ${bbsNuclide} (${bbsLabResult.reInhEffective.toPrecision(3)} Re_inh eff., ${bbsLabResult.labClass}; Bijlage 3 in ${bbsSampleMassG} g: ${bbsExemption.regulatoryStatus}). Mixture (${mixtureRows.length} nuclides, ${mixtureMassGrams} g): ${bbsMixtureResult.labClass}, ΣA/A_ex=${bbsMixtureResult.sumActivityFraction.toFixed(2)}. ANVS MID=${anvsMidResult.midMSvPerYr.toFixed(4)} mSv/yr.`,
+    formulaDescription: 'R_{\\text{ALARA}} = \\max\\left(\\frac{\\text{TEDE}}{\\text{Limit}_{\\text{WB}}}, \\frac{\\text{LDE}}{\\text{Limit}_{\\text{Eye}}}, \\frac{\\text{SDE}}{\\text{Limit}_{\\text{Ext}}}\\right), \\quad \\sum_i \\frac{A_i}{A_{\\text{ex},i}} \\le 1, \\quad \\text{MID} \\le 0.1\\,\\text{mSv/yr}',
     inputs: [
       { label: 'Regulatory Framework', value: `${currentFramework.governingBody} (${currentFramework.name})` },
       { label: 'Statute / Directive', value: currentFramework.citation },
@@ -252,7 +299,9 @@ const RegModule: React.FC = () => {
       { label: 'Whole Body (TEDE) Limit', value: activeLimits.TEDE, unit: 'mSv/yr' },
       { label: 'Lens of Eye (LDE) Limit', value: activeLimits.LDE, unit: 'mSv/yr' },
       { label: 'Extremity (SDE) Limit', value: activeLimits.SDE, unit: 'mSv/yr' },
-      { label: 'Bbs Re_inh & Bijlage 3 Evaluation', value: `${bbsActivity} ${bbsActivityUnit} ${bbsNuclide} in ${bbsSampleMassG} g (Class ${bbsLungClass})`, unit: `e_inh=${selectedEInh50.toExponential(2)} Sv/Bq` }
+      { label: 'Bbs Re_inh & Bijlage 3 Evaluation', value: `${bbsActivity} ${bbsActivityUnit} ${bbsNuclide} in ${bbsSampleMassG} g (Class ${bbsLungClass})`, unit: `e_inh=${selectedEInh50.toExponential(2)} Sv/Bq` },
+      { label: 'Multi-Nuclide Lab Mixture', value: `${mixtureRows.map(r => `${r.activityMBq} MBq ${r.symbol}`).join(' + ')} in ${mixtureMassGrams} g` },
+      { label: 'Site-Boundary MID Input', value: `${midRateAt1mUSvHr} µSv/h @ 1m, r=${midFenceDistM}m, ${midAnnualHours}h/yr, U=${midUseFactor}, T=${midOccupancyT}, T_sh=${midShieldTrans}` }
     ],
     outputs: [
       { label: 'Regulatory Violations', value: violationCount, status: violationCount > 0 ? 'EXCEEDED' : 'PASS' },
@@ -260,9 +309,11 @@ const RegModule: React.FC = () => {
       { label: 'Peak Whole Body Accumulation', value: highestTEDE.toFixed(1), unit: 'mSv', status: highestTEDE > activeLimits.TEDE ? 'EXCEEDED' : 'PASS' },
       { label: 'Peak Dose Recipient', value: highestWorker || 'None', status: 'PASS' },
       { label: 'NL Bbs / Rbs Lab Tier', value: `${bbsLabResult.labClass} (${bbsLabResult.reInhEffective.toPrecision(3)} Re_inh)`, status: bbsLabResult.reInhEffective > 2000 ? 'WARNING' : 'PASS' },
-      { label: 'NL Bbs Bijlage 3 Exemption', value: bbsExemption.regulatoryStatus, status: bbsExemption.isExempt ? 'PASS' : 'WARNING' }
+      { label: 'NL Bbs Bijlage 3 Exemption', value: bbsExemption.regulatoryStatus, status: bbsExemption.isExempt ? 'PASS' : 'WARNING' },
+      { label: 'NL Bbs Mixture Tier & Hold', value: `${bbsMixtureResult.labClass} (${bbsMixtureResult.decayTimeToExemptDays === null ? 'COVRA / Long-Lived' : `${bbsMixtureResult.decayTimeToExemptDays.toFixed(1)} d`})`, status: bbsMixtureResult.isExempt ? 'PASS' : 'WARNING' },
+      { label: 'ANVS Site-Boundary MID', value: `${anvsMidResult.midMSvPerYr.toFixed(4)}`, unit: 'mSv/yr', status: anvsMidResult.isBelowMID ? 'PASS' : 'EXCEEDED' }
     ]
-  }), [currentFramework, workers, activeLimits, violationCount, alaraCount, highestTEDE, highestWorker, bbsActivity, bbsActivityUnit, bbsNuclide, bbsLungClass, selectedEInh50, bbsLabResult, bbsSampleMassG, bbsExemption]);
+  }), [currentFramework, workers, activeLimits, violationCount, alaraCount, highestTEDE, highestWorker, bbsActivity, bbsActivityUnit, bbsNuclide, bbsLungClass, selectedEInh50, bbsLabResult, bbsSampleMassG, bbsExemption, mixtureRows, mixtureMassGrams, bbsMixtureResult, midRateAt1mUSvHr, midFenceDistM, midAnnualHours, midUseFactor, midOccupancyT, midShieldTrans, anvsMidResult]);
 
   return (
     <div className="panel" style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -276,6 +327,8 @@ const RegModule: React.FC = () => {
             <VerificationBadge testId="VTEST-01" label="ICRP 103 / Bbs / 10 CFR 20" />
             <VerificationBadge testId="VTEST-61" label="NL Bbs Re_inh" />
             <VerificationBadge testId="VTEST-62" label="NL Bbs Bijlage 3" />
+            <VerificationBadge testId="VTEST-63" label="NL Bbs Mixture" />
+            <VerificationBadge testId="VTEST-65" label="ANVS MID" />
           </div>
           <h2 style={{ margin: '6px 0 0 0', fontSize: '1.4rem', letterSpacing: '0.03em' }}>
             Module 33 — Regulatory Dose Compliance &amp; ALARA Administration Dashboard
@@ -938,6 +991,318 @@ const RegModule: React.FC = () => {
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+
+            {/* Multi-Nuclide Mixture & Mixed-Waste Decay-in-Storage (VTEST-63) */}
+            <div style={{
+              background: 'rgba(5, 10, 18, 0.72)',
+              border: '1px solid var(--color-border)',
+              borderRadius: '8px',
+              padding: '18px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px'
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                <div>
+                  <h4 style={{ margin: 0, fontSize: '1.0rem', color: '#38bdf8' }}>
+                    Multi-Nuclide Lab Mixture &amp; Mixed-Waste Sum-of-Fractions Solver
+                  </h4>
+                  <p style={{ margin: '3px 0 0 0', fontSize: '0.78rem', color: '#94a3b8' }}>
+                    Evaluates combined Bbs &Sigma; Re_inh lab tier, &Sigma; A_i/A_ex,i &amp; &Sigma; C_i/C_ex,i exemption criteria, and bisection decay-in-storage hold time.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <VerificationBadge testId="VTEST-63" label="NL Bbs Mixture" />
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '4px 10px', fontSize: '0.74rem' }}
+                    onClick={() =>
+                      setMixtureRows(prev => [
+                        ...prev,
+                        { id: `mix-${Date.now()}`, symbol: 'Co-60', activityMBq: 1.0, lungClass: 'M', handlingFactor: 1.0 }
+                      ])
+                    }
+                  >
+                    + Add Nuclide
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '4px 10px', fontSize: '0.74rem' }}
+                    onClick={() => {
+                      setMixtureRows([
+                        { id: 'mix-1', symbol: 'I-131', activityMBq: 20, lungClass: 'F', handlingFactor: 1.0 },
+                        { id: 'mix-2', symbol: 'P-32', activityMBq: 10, lungClass: 'M', handlingFactor: 1.0 },
+                        { id: 'mix-3', symbol: 'Tc-99m', activityMBq: 50, lungClass: 'F', handlingFactor: 1.0 }
+                      ]);
+                      setMixtureMassGrams(500);
+                    }}
+                  >
+                    Reset Sample Mix
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid #334155', color: '#94a3b8', textAlign: 'left' }}>
+                      <th style={{ padding: '6px 8px' }}>Nuclide</th>
+                      <th style={{ padding: '6px 8px' }}>Activity (MBq)</th>
+                      <th style={{ padding: '6px 8px' }}>Resp. Class</th>
+                      <th style={{ padding: '6px 8px' }}>f_hand</th>
+                      <th style={{ padding: '6px 8px' }}>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {mixtureRows.map(row => (
+                      <tr key={row.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                        <td style={{ padding: '5px 8px' }}>
+                          <select
+                            className="form-control"
+                            style={{ padding: '4px 8px', fontSize: '0.78rem' }}
+                            value={row.symbol}
+                            onChange={e =>
+                              setMixtureRows(prev => prev.map(r => (r.id === row.id ? { ...r, symbol: e.target.value } : r)))
+                            }
+                          >
+                            {Object.values(NL_BBS_BIJLAGE3_EXEMPTION_TABLE).map(rec => (
+                              <option key={rec.symbol} value={rec.symbol}>{rec.symbol}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td style={{ padding: '5px 8px' }}>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            className="form-control"
+                            style={{ padding: '4px 8px', fontSize: '0.78rem', width: '110px' }}
+                            value={row.activityMBq}
+                            onChange={e =>
+                              setMixtureRows(prev =>
+                                prev.map(r =>
+                                  r.id === row.id ? { ...r, activityMBq: Math.max(0, parseFloat(e.target.value) || 0) } : r
+                                )
+                              )
+                            }
+                          />
+                        </td>
+                        <td style={{ padding: '5px 8px' }}>
+                          <select
+                            className="form-control"
+                            style={{ padding: '4px 8px', fontSize: '0.78rem', width: '80px' }}
+                            value={row.lungClass}
+                            onChange={e =>
+                              setMixtureRows(prev =>
+                                prev.map(r => (r.id === row.id ? { ...r, lungClass: e.target.value as 'F' | 'M' | 'S' } : r))
+                              )
+                            }
+                          >
+                            <option value="F">F</option>
+                            <option value="M">M</option>
+                            <option value="S">S</option>
+                          </select>
+                        </td>
+                        <td style={{ padding: '5px 8px' }}>
+                          <select
+                            className="form-control"
+                            style={{ padding: '4px 8px', fontSize: '0.78rem', width: '90px' }}
+                            value={row.handlingFactor}
+                            onChange={e =>
+                              setMixtureRows(prev =>
+                                prev.map(r =>
+                                  r.id === row.id ? { ...r, handlingFactor: parseFloat(e.target.value) || 1.0 } : r
+                                )
+                              )
+                            }
+                          >
+                            <option value={0.1}>0.1</option>
+                            <option value={1}>1.0</option>
+                            <option value={10}>10</option>
+                            <option value={100}>100</option>
+                          </select>
+                        </td>
+                        <td style={{ padding: '5px 8px' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={mixtureRows.length <= 1}
+                            style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                            onClick={() => setMixtureRows(prev => prev.filter(r => r.id !== row.id))}
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px', alignItems: 'end' }}>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.74rem' }}>Total Mixture Mass (g)</label>
+                  <input
+                    type="number"
+                    min="0.1"
+                    step="50"
+                    className="form-control"
+                    value={mixtureMassGrams}
+                    onChange={e => setMixtureMassGrams(Math.max(0.1, parseFloat(e.target.value) || 0.1))}
+                  />
+                </div>
+                <div className="hud-card" style={{ padding: '10px 12px' }}>
+                  <span className="hud-metric-label">&Sigma; Re_inh MIXED LAB TIER</span>
+                  <span className="hud-metric-value" style={{ fontSize: '1.0rem', color: '#fb923c' }}>
+                    {bbsMixtureResult.labClass}
+                  </span>
+                  <span style={{ fontSize: '0.70rem', color: '#94a3b8' }}>
+                    {bbsMixtureResult.sumReInhEffective >= 0.01 ? bbsMixtureResult.sumReInhEffective.toFixed(3) : bbsMixtureResult.sumReInhEffective.toExponential(2)} Re_inh
+                  </span>
+                </div>
+                <div className="hud-card" style={{ padding: '10px 12px' }}>
+                  <span className="hud-metric-label">SUM-OF-FRACTIONS (&Sigma; A/A_ex)</span>
+                  <span className="hud-metric-value" style={{ fontSize: '1.0rem', color: bbsMixtureResult.sumActivityFraction <= 1 ? '#10b981' : '#f59e0b' }}>
+                    {bbsMixtureResult.sumActivityFraction.toFixed(2)}×
+                  </span>
+                  <span style={{ fontSize: '0.70rem', color: '#94a3b8' }}>
+                    &Sigma; C/C_ex: {bbsMixtureResult.sumConcentrationFraction.toFixed(2)}×
+                  </span>
+                </div>
+                <div className="hud-card" style={{ padding: '10px 12px' }}>
+                  <span className="hud-metric-label">MIXED-WASTE CLEARANCE HOLD</span>
+                  <span className="hud-metric-value" style={{ fontSize: '1.0rem', color: bbsMixtureResult.requiresCovraLongTermDisposal ? '#ef4444' : '#38bdf8' }}>
+                    {bbsMixtureResult.decayTimeToExemptDays === null
+                      ? 'COVRA Disposal'
+                      : bbsMixtureResult.decayTimeToExemptDays === 0
+                        ? '0.0 d (Exempt)'
+                        : `${bbsMixtureResult.decayTimeToExemptDays.toFixed(1)} d`}
+                  </span>
+                  <span style={{ fontSize: '0.70rem', color: '#94a3b8' }}>
+                    Governs at clearance: {bbsMixtureResult.governingNuclideAtClearance}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* ANVS Site-Boundary MID Calculator (VTEST-65) & NL <-> EN Glossary */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px' }}>
+              <div style={{
+                background: 'rgba(5, 10, 18, 0.72)',
+                border: '1px solid var(--color-border)',
+                borderRadius: '8px',
+                padding: '18px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <div>
+                    <h4 style={{ margin: 0, fontSize: '1.0rem', color: '#10b981' }}>
+                      ANVS Site-Boundary MID (&le; 0.1 mSv/yr) Permit Calculator
+                    </h4>
+                    <p style={{ margin: '3px 0 0 0', fontSize: '0.77rem', color: '#94a3b8' }}>
+                      Computes annual Maximaal Individuele Dosis (MID) at facility terrain boundary from workload, use (U), and occupancy (T).
+                    </p>
+                  </div>
+                  <VerificationBadge testId="VTEST-65" label="ANVS MID" />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.72rem' }}>Rate @ 1m (&mu;Sv/h)</label>
+                    <input type="number" min="0" step="10" className="form-control" value={midRateAt1mUSvHr} onChange={e => setMidRateAt1mUSvHr(Math.max(0, parseFloat(e.target.value) || 0))} />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.72rem' }}>Fence Dist. (m)</label>
+                    <input type="number" min="0.5" step="1" className="form-control" value={midFenceDistM} onChange={e => setMidFenceDistM(Math.max(0.5, parseFloat(e.target.value) || 0.5))} />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.72rem' }}>Hours / Year</label>
+                    <input type="number" min="0" max="8760" step="100" className="form-control" value={midAnnualHours} onChange={e => setMidAnnualHours(Math.max(0, parseFloat(e.target.value) || 0))} />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.72rem' }}>Use Factor U (0–1)</label>
+                    <input type="number" min="0" max="1" step="0.05" className="form-control" value={midUseFactor} onChange={e => setMidUseFactor(Math.min(1, Math.max(0, parseFloat(e.target.value) || 0)))} />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.72rem' }}>Occupancy T (0–1)</label>
+                    <input type="number" min="0" max="1" step="0.05" className="form-control" value={midOccupancyT} onChange={e => setMidOccupancyT(Math.min(1, Math.max(0, parseFloat(e.target.value) || 0)))} />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.72rem' }}>Shield Trans. (0–1)</label>
+                    <input type="number" min="0.0001" max="1" step="0.01" className="form-control" value={midShieldTrans} onChange={e => setMidShieldTrans(Math.min(1, Math.max(0.0001, parseFloat(e.target.value) || 0.0001)))} />
+                  </div>
+                </div>
+
+                <div style={{
+                  background: 'rgba(0,0,0,0.4)',
+                  border: `1px solid ${anvsMidResult.isBelowTriviality ? '#10b981' : anvsMidResult.isBelowMID ? '#38bdf8' : '#ef4444'}`,
+                  borderRadius: '6px',
+                  padding: '10px 12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '8px'
+                }}>
+                  <div>
+                    <span style={{ fontSize: '0.70rem', color: '#94a3b8', display: 'block' }}>ANNUAL SITE-BOUNDARY MID</span>
+                    <strong style={{ fontSize: '1.1rem', color: '#fff', fontFamily: 'var(--font-mono)' }}>
+                      {anvsMidResult.midMSvPerYr.toFixed(4)} mSv/yr ({anvsMidResult.midUSvPerYr.toFixed(1)} &mu;Sv/yr)
+                    </strong>
+                    <span style={{ fontSize: '0.74rem', color: '#cbd5e1', display: 'block', marginTop: '2px' }}>
+                      {anvsMidResult.statusLabel}
+                    </span>
+                  </div>
+                  <span className={`hud-badge ${anvsMidResult.isBelowMID ? 'hud-badge-success' : 'hud-badge-danger'}`}>
+                    {anvsMidResult.utilizationPctOfMID.toFixed(1)}% OF MID
+                  </span>
+                </div>
+              </div>
+
+              <div style={{
+                background: 'rgba(5, 10, 18, 0.72)',
+                border: '1px solid var(--color-border)',
+                borderRadius: '8px',
+                padding: '18px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px'
+              }}>
+                <h4 style={{ margin: 0, fontSize: '1.0rem', color: 'var(--color-primary)' }}>
+                  NL Bbs &harr; EN Statutory Terminology Cross-Reference
+                </h4>
+                <details open>
+                  <summary style={{ cursor: 'pointer', fontSize: '0.78rem', color: '#94a3b8', marginBottom: '8px' }}>
+                    Core Dutch Radiation Protection Terms (Level 4A / ANVS)
+                  </summary>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.73rem' }}>
+                    <tbody>
+                      {[
+                        ['Stralingsbeschermingsdeskundige (SBD)', 'Qualified Radiation Protection Expert (ACD / CD)'],
+                        ['Toezichthoudend Medewerker (TMS)', 'Radiation Safety Officer / Local Supervisor (Level 4A/5B)'],
+                        ['Radiotoxisch equivalent (Re_inh)', 'Activity yielding 1 Sv committed inhalation dose (1 Sv / e_inh)'],
+                        ['Vrijstellingsgrens (Bijlage 3)', 'EU/NL statutory exemption limit (A_ex or C_ex)'],
+                        ['Registratie- / Vergunningplicht', 'ANVS notification/registration vs. full license'],
+                        ['Bewaakte / Gecontroleerde zone', 'Supervised (&gt;1 mSv/yr) / Controlled (&gt;6 mSv/yr) Zone'],
+                        ['Maximaal Individuele Dosis (MID)', 'Annual terrain-boundary public dose limit (0.1 mSv/yr)'],
+                        ['Verwaarloosbaarheidsgrens', 'Triviality screening level (10 &mu;Sv/yr effective)'],
+                        ['Open / Ingekapselde bron', 'Unsealed dispersible vs. ISO 2919 sealed capsule'],
+                        ['COVRA', 'Dutch Central Organization for Radioactive Waste']
+                      ].map(([nlTerm, enDesc]) => (
+                        <tr key={nlTerm} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          <td style={{ padding: '4px 6px', fontWeight: 700, color: '#e2e8f0' }}>{nlTerm}</td>
+                          <td style={{ padding: '4px 6px', color: '#94a3b8' }} dangerouslySetInnerHTML={{ __html: enDesc }} />
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </details>
               </div>
             </div>
           </div>

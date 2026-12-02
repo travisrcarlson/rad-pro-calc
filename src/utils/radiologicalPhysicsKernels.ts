@@ -9,6 +9,16 @@
  */
 
 import { getCanonicalNuclide } from './canonicalNuclidePhysics.ts';
+import {
+  XCOM_GP_MATERIALS,
+  evaluateXCOMAttenuation,
+  evaluateGPBuildup,
+  evaluateMultiLayerBuildup,
+  solveBroadBeamThicknessCm,
+  evaluateNeutronRemovalStack,
+  getMaterialNeutronRemoval,
+  type BuildupModelType
+} from './xcomAndGpBuildup.ts';
 
 const AVOGADRO = 6.02214076e23;
 const SPEED_OF_LIGHT_MPS = 299792458.0;
@@ -1447,4 +1457,618 @@ export function evaluateDutchBbsExemption(
     decayTimeToExemptDays,
     note: rec.note
   };
+}
+
+export interface DutchBbsMixtureItem {
+  symbol: string;
+  activityBq: number;
+  lungClass?: 'F' | 'M' | 'S';
+  handlingFactor?: number;
+  halfLifeSecondsOverride?: number;
+}
+
+export interface DutchBbsMixtureEvaluation {
+  sumReInhNominal: number;
+  sumReInhEffective: number;
+  labClass: DutchBbsRadiotoxicityResult['labClass'];
+  zoneClassification: DutchBbsRadiotoxicityResult['zoneClassification'];
+  maxLabLimitReInh: number;
+  utilizationPct: number;
+  sumActivityFraction: number;
+  sumConcentrationFraction: number;
+  isExempt: boolean;
+  regulatoryStatus: string;
+  governingNuclide: string;
+  governingNuclideAtClearance: string;
+  decayTimeToExemptDays: number | null;
+  requiresCovraLongTermDisposal: boolean;
+}
+
+/**
+ * Evaluates a multi-nuclide mixture under Netherlands ANVS / Bbs rules:
+ * - Combined radiotoxicity lab tier: Σ (A_i · e_inh_i / f_hand_i)
+ * - Bijlage 3 statutory sum-of-fractions exemption: Σ (A_i / A_ex_i) <= 1 OR Σ (C_i / C_ex_i) <= 1
+ * - Exact bisection solver for mixed-waste decay-in-storage hold time t* until exemption criteria hold.
+ */
+export function evaluateDutchBbsMixture(
+  items: DutchBbsMixtureItem[],
+  totalWasteMassGrams: number
+): DutchBbsMixtureEvaluation {
+  const mSafe = Math.max(1e-6, Number.isFinite(totalWasteMassGrams) ? totalWasteMassGrams : 1);
+
+  interface PreparedComponent {
+    symbol: string;
+    aBq: number;
+    exAct: number | null;
+    exConc: number | null;
+    tHalfDays: number | null;
+  }
+
+  let sumReInhNominal = 0;
+  let sumReInhEffective = 0;
+  let sumActivityFraction = 0;
+  let sumConcentrationFraction = 0;
+  let knownExCount = 0;
+  let governingNuclide = 'None';
+  let maxFrac = -1;
+  let anyUnresolvableLongLived = false;
+  const prepared: PreparedComponent[] = [];
+
+  for (const item of items) {
+    const aBq = Math.max(0, Number.isFinite(item.activityBq) ? item.activityBq : 0);
+    if (aBq <= 0) continue;
+
+    const spec = getCanonicalNuclide(item.symbol);
+    const lung = item.lungClass ?? 'F';
+    const eInh = spec?.e50InhalByClass_Sv_Bq[lung] ?? 1e-8;
+    const fHand = Math.max(1e-6, Number.isFinite(item.handlingFactor ?? 1.0) ? (item.handlingFactor ?? 1.0) : 1.0);
+    const reNominal = aBq * eInh;
+    sumReInhNominal += reNominal;
+    sumReInhEffective += reNominal / fHand;
+
+    const ex = NL_BBS_BIJLAGE3_EXEMPTION_TABLE[item.symbol];
+    const tHalfSec = item.halfLifeSecondsOverride ?? spec?.halfLifeSeconds ?? 0;
+    const tHalfDays = tHalfSec > 0 && Number.isFinite(tHalfSec) ? tHalfSec / 86400.0 : null;
+
+    if (ex) {
+      knownExCount++;
+      const aFrac = aBq / ex.exemptionActivityBq;
+      const cFrac = (aBq / mSafe) / ex.exemptionConcBqPerG;
+      sumActivityFraction += aFrac;
+      sumConcentrationFraction += cFrac;
+      const effFrac = Math.min(aFrac, cFrac);
+      if (effFrac > maxFrac) {
+        maxFrac = effFrac;
+        governingNuclide = item.symbol;
+      }
+      if (tHalfDays === null) {
+        anyUnresolvableLongLived = true;
+      }
+      prepared.push({ symbol: item.symbol, aBq, exAct: ex.exemptionActivityBq, exConc: ex.exemptionConcBqPerG, tHalfDays });
+    } else {
+      prepared.push({ symbol: item.symbol, aBq, exAct: null, exConc: null, tHalfDays });
+    }
+  }
+
+  let labClass: DutchBbsRadiotoxicityResult['labClass'];
+  let zoneClassification: DutchBbsRadiotoxicityResult['zoneClassification'];
+  let maxLabLimitReInh: number;
+  if (sumReInhEffective <= 0.2) {
+    labClass = 'D-Laboratory';
+    zoneClassification = 'Supervised Zone (Bewaakte zone)';
+    maxLabLimitReInh = 0.2;
+  } else if (sumReInhEffective <= 20.0) {
+    labClass = 'C-Laboratory';
+    zoneClassification = 'Supervised Zone (Bewaakte zone)';
+    maxLabLimitReInh = 20.0;
+  } else if (sumReInhEffective <= 2000.0) {
+    labClass = 'B-Laboratory';
+    zoneClassification = 'Controlled Zone (Gecontroleerde zone)';
+    maxLabLimitReInh = 2000.0;
+  } else {
+    labClass = 'A-Class / Special ANVS License';
+    zoneClassification = 'Hot-Cell / Special Containment';
+    maxLabLimitReInh = 2000.0;
+  }
+
+  const utilizationPct = (sumReInhEffective / maxLabLimitReInh) * 100.0;
+  const isExempt = knownExCount > 0 && (sumActivityFraction <= 1.0 || sumConcentrationFraction <= 1.0);
+
+  let regulatoryStatus: string;
+  if (knownExCount === 0) {
+    regulatoryStatus = 'No Bijlage 3 nuclides in mixture';
+  } else if (isExempt) {
+    regulatoryStatus = 'Exempt Mixture (Vrijgesteld — Σ A_i/A_ex,i <= 1 or Σ C_i/C_ex,i <= 1)';
+  } else if (sumActivityFraction <= 10.0) {
+    regulatoryStatus = 'ANVS Registration Check Required (Registratieplicht Mixture)';
+  } else {
+    regulatoryStatus = 'ANVS License Required (Vergunningplicht Mixture)';
+  }
+
+  const evalRatioAtDays = (tDays: number): { minRatio: number; dominantSymbol: string } => {
+    let aSum = 0;
+    let cSum = 0;
+    let domA = governingNuclide;
+    let maxA = -1;
+    let domC = governingNuclide;
+    let maxC = -1;
+    for (const p of prepared) {
+      if (!p.exAct || !p.exConc) continue;
+      const decayFactor = p.tHalfDays && p.tHalfDays > 0 ? Math.exp((-Math.LN2 * tDays) / p.tHalfDays) : 1.0;
+      const aT = (p.aBq * decayFactor) / p.exAct;
+      const cT = ((p.aBq * decayFactor) / mSafe) / p.exConc;
+      aSum += aT;
+      cSum += cT;
+      if (aT > maxA) {
+        maxA = aT;
+        domA = p.symbol;
+      }
+      if (cT > maxC) {
+        maxC = cT;
+        domC = p.symbol;
+      }
+    }
+    return aSum <= cSum
+      ? { minRatio: aSum, dominantSymbol: domA }
+      : { minRatio: cSum, dominantSymbol: domC };
+  };
+
+  let decayTimeToExemptDays: number | null = 0;
+  let governingNuclideAtClearance = governingNuclide;
+  let requiresCovraLongTermDisposal = false;
+
+  if (!isExempt && knownExCount > 0) {
+    const tMaxDays = 36525.0; // 100 years max decay-in-storage horizon
+    const atHorizon = evalRatioAtDays(tMaxDays);
+    if (anyUnresolvableLongLived || atHorizon.minRatio > 1.0) {
+      decayTimeToExemptDays = null;
+      requiresCovraLongTermDisposal = true;
+      governingNuclideAtClearance = atHorizon.dominantSymbol;
+    } else {
+      let low = 0.0;
+      let high = tMaxDays;
+      for (let iter = 0; iter < 64; iter++) {
+        const mid = 0.5 * (low + high);
+        if (evalRatioAtDays(mid).minRatio > 1.0) {
+          low = mid;
+        } else {
+          high = mid;
+        }
+      }
+      decayTimeToExemptDays = high;
+      governingNuclideAtClearance = evalRatioAtDays(high).dominantSymbol;
+    }
+  }
+
+  return {
+    sumReInhNominal,
+    sumReInhEffective,
+    labClass,
+    zoneClassification,
+    maxLabLimitReInh,
+    utilizationPct,
+    sumActivityFraction,
+    sumConcentrationFraction,
+    isExempt,
+    regulatoryStatus,
+    governingNuclide,
+    governingNuclideAtClearance,
+    decayTimeToExemptDays,
+    requiresCovraLongTermDisposal
+  };
+}
+
+export interface BetaBremsstrahlungResult {
+  eMaxMeV: number;
+  absorberZ: number;
+  absorberDensityGcm3: number;
+  betaRangeMm: number;
+  betaRangeGcm2: number;
+  bremsstrahlungFraction: number;
+  effectiveBremEnergyMeV: number;
+  unshieldedBremDoseRateUSvHr: number;
+  shieldedBremDoseRateUSvHr: number;
+  outerLeadMfp: number;
+  outerLeadBuildup: number;
+}
+
+/**
+ * Evaluates β⁻ Katz-Penfold stopping range plus secondary bremsstrahlung radiative yield
+ * (f_brem ≈ 3.5e-4 · Z · E_max) and optional outer Pb attenuation at effective photon energy E_max/3.
+ */
+export function evaluateBetaBremsstrahlungShielding(
+  eMaxMeV: number,
+  activityGBq: number,
+  distanceM: number,
+  absorberZ: number,
+  absorberDensityGcm3: number,
+  outerLeadMm = 0
+): BetaBremsstrahlungResult {
+  const eSafe = Math.max(0.01, Number.isFinite(eMaxMeV) ? eMaxMeV : 0.5);
+  const aSafeBq = Math.max(0, Number.isFinite(activityGBq) ? activityGBq : 0) * 1e9;
+  const rSafe = Math.max(0.05, Number.isFinite(distanceM) ? distanceM : 1.0);
+  const zSafe = Math.max(1.0, Number.isFinite(absorberZ) ? absorberZ : 6.56);
+  const rhoSafe = Math.max(0.05, Number.isFinite(absorberDensityGcm3) ? absorberDensityGcm3 : 1.18);
+  const pbCm = Math.max(0, Number.isFinite(outerLeadMm) ? outerLeadMm : 0) / 10.0;
+
+  const betaRangeMm = computeKatzPenfoldBetaRangeMm(eSafe, rhoSafe);
+  const betaRangeGcm2 = (betaRangeMm / 10.0) * rhoSafe;
+  const bremsstrahlungFraction = Math.min(0.5, 3.5e-4 * zSafe * eSafe);
+  const meanBetaEnergyMeV = 0.35 * eSafe;
+  const effectiveBremEnergyMeV = Math.max(0.03, eSafe / 3.0);
+
+  const eBremMeVPerDecay = bremsstrahlungFraction * meanBetaEnergyMeV;
+  const mevToJoule = 1.602176634e-13;
+  const energyFluxWm2 = (aSafeBq * eBremMeVPerDecay * mevToJoule) / (4.0 * Math.PI * rSafe * rSafe);
+  // 0.0027 (cm²/g -> m²/kg surrogate air mass-energy coefficient) × 3.6e9 (W·s/J·µSv/Sv·h) ≈ H*(10) rate
+  const unshieldedBremDoseRateUSvHr = energyFluxWm2 * 0.0027 * 3.6e9;
+
+  let outerLeadMfp = 0;
+  let outerLeadBuildup = 1.0;
+  let shieldedBremDoseRateUSvHr = unshieldedBremDoseRateUSvHr;
+
+  if (pbCm > 0) {
+    const att = evaluateXCOMAttenuation('LEAD', effectiveBremEnergyMeV);
+    outerLeadMfp = att.muLinear * pbCm;
+    outerLeadBuildup = evaluateGPBuildup('LEAD', effectiveBremEnergyMeV, outerLeadMfp).B;
+    shieldedBremDoseRateUSvHr = unshieldedBremDoseRateUSvHr * outerLeadBuildup * Math.exp(-outerLeadMfp);
+  }
+
+  return {
+    eMaxMeV: eSafe,
+    absorberZ: zSafe,
+    absorberDensityGcm3: rhoSafe,
+    betaRangeMm,
+    betaRangeGcm2,
+    bremsstrahlungFraction,
+    effectiveBremEnergyMeV,
+    unshieldedBremDoseRateUSvHr,
+    shieldedBremDoseRateUSvHr,
+    outerLeadMfp,
+    outerLeadBuildup
+  };
+}
+
+export interface AnvsSiteBoundaryMIDResult {
+  fenceDoseRateUSvHr: number;
+  midUSvPerYr: number;
+  midMSvPerYr: number;
+  anvsLimitMSvPerYr: number;
+  trivialityUSvPerYr: number;
+  utilizationPctOfMID: number;
+  isBelowMID: boolean;
+  isBelowTriviality: boolean;
+  requiredExtraTransmission: number;
+  statusLabel: string;
+}
+
+/**
+ * Evaluates Dutch ANVS / Bbs site-boundary Maximaal Individuele Dosis (MID <= 0.1 mSv/yr)
+ * and triviality screening threshold (<= 10 µSv/yr) with workload/use/occupancy factors.
+ */
+export function computeAnvsSiteBoundaryMID(
+  sourceRateAt1mUSvHr: number,
+  distanceToFenceM: number,
+  annualOperatingHours: number,
+  useFactorU: number,
+  occupancyFactorT: number,
+  shieldTransmissionFactor = 1.0
+): AnvsSiteBoundaryMIDResult {
+  const rate1m = Math.max(0, Number.isFinite(sourceRateAt1mUSvHr) ? sourceRateAt1mUSvHr : 0);
+  const r = Math.max(0.1, Number.isFinite(distanceToFenceM) ? distanceToFenceM : 1.0);
+  const hours = Math.max(0, Number.isFinite(annualOperatingHours) ? annualOperatingHours : 0);
+  const u = Math.min(1.0, Math.max(0, Number.isFinite(useFactorU) ? useFactorU : 1.0));
+  const t = Math.min(1.0, Math.max(0, Number.isFinite(occupancyFactorT) ? occupancyFactorT : 1.0));
+  const trans = Math.min(1.0, Math.max(0, Number.isFinite(shieldTransmissionFactor) ? shieldTransmissionFactor : 1.0));
+
+  const fenceDoseRateUSvHr = (rate1m / (r * r)) * trans;
+  const midUSvPerYr = fenceDoseRateUSvHr * hours * u * t;
+  const midMSvPerYr = midUSvPerYr / 1000.0;
+  const anvsLimitMSvPerYr = 0.1;
+  const trivialityUSvPerYr = 10.0;
+  const utilizationPctOfMID = (midMSvPerYr / anvsLimitMSvPerYr) * 100.0;
+  const isBelowMID = midMSvPerYr <= anvsLimitMSvPerYr;
+  const isBelowTriviality = midUSvPerYr <= trivialityUSvPerYr;
+  const requiredExtraTransmission = midMSvPerYr > anvsLimitMSvPerYr ? anvsLimitMSvPerYr / midMSvPerYr : 1.0;
+
+  let statusLabel: string;
+  if (isBelowTriviality) {
+    statusLabel = 'Below ANVS 10 µSv/yr Triviality Threshold (Verwaarloosbaar)';
+  } else if (isBelowMID) {
+    statusLabel = 'Compliant with ANVS 0.1 mSv/yr Site-Boundary MID';
+  } else {
+    statusLabel = 'Exceeds 0.1 mSv/yr ANVS Site-Boundary MID — Additional Shielding Required';
+  }
+
+  return {
+    fenceDoseRateUSvHr,
+    midUSvPerYr,
+    midMSvPerYr,
+    anvsLimitMSvPerYr,
+    trivialityUSvPerYr,
+    utilizationPctOfMID,
+    isBelowMID,
+    isBelowTriviality,
+    requiredExtraTransmission,
+    statusLabel
+  };
+}
+
+export interface NatoAtp45HazardResult {
+  threatType: 'nuclear' | 'rdd' | 'chemical';
+  downwindBearingDeg: number;
+  windSpeedMps: number;
+  windSpeedKmh: number;
+  windSpeedKnots: number;
+  stabilityClass: 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+  halfAngleDeg: number;
+  leftRadialDeg: number;
+  rightRadialDeg: number;
+  zone1RadiusKm: number;
+  zone2DownwindKm: number;
+}
+
+/**
+ * Computes NATO ATP-45 / STANAG 2103 downwind hazard corridor geometry, safety radials,
+ * wind conversions, and Zone I / Zone II radiological hazard distances.
+ */
+export function computeNatoAtp45DownwindHazard(
+  threatType: 'nuclear' | 'rdd' | 'chemical',
+  windSpeedMps: number,
+  windFromDeg: number,
+  stabilityClass: 'A' | 'B' | 'C' | 'D' | 'E' | 'F',
+  scaleValue = 1.0
+): NatoAtp45HazardResult {
+  const uSafe = Math.max(0.2, Number.isFinite(windSpeedMps) ? windSpeedMps : 2.0);
+  const fromNorm = ((Number.isFinite(windFromDeg) ? windFromDeg : 0) % 360 + 360) % 360;
+  const downwindBearingDeg = (fromNorm + 180) % 360;
+  const windSpeedKmh = uSafe * 3.6;
+  const windSpeedKnots = uSafe * 1.943844;
+
+  let halfAngleDeg = 20;
+  if (windSpeedKmh < 10.0 || stabilityClass === 'A' || stabilityClass === 'B') {
+    halfAngleDeg = 30;
+  } else if (windSpeedKmh > 30.0 || stabilityClass === 'E' || stabilityClass === 'F') {
+    halfAngleDeg = 15;
+  }
+
+  const leftRadialDeg = (downwindBearingDeg - halfAngleDeg + 360) % 360;
+  const rightRadialDeg = (downwindBearingDeg + halfAngleDeg) % 360;
+
+  const stabMult: Record<'A' | 'B' | 'C' | 'D' | 'E' | 'F', number> = {
+    A: 0.65,
+    B: 0.80,
+    C: 0.90,
+    D: 1.00,
+    E: 1.35,
+    F: 1.75
+  };
+  const s = Math.max(0.01, Number.isFinite(scaleValue) ? scaleValue : 1.0);
+  const windFactor = Math.max(0.6, Math.min(2.2, Math.sqrt(uSafe / 4.0)));
+
+  let zone1RadiusKm: number;
+  let zone2DownwindKm: number;
+  if (threatType === 'nuclear') {
+    // s represents yield proxy or scale factor (default ~15 kT scale when passed directly)
+    zone1RadiusKm = Number((1.25 * Math.pow(s, 0.35)).toFixed(2));
+    zone2DownwindKm = Number((Math.max(zone1RadiusKm * 2.0, 12.0 * Math.pow(s, 0.38) * stabMult[stabilityClass] * windFactor)).toFixed(2));
+  } else if (threatType === 'rdd') {
+    zone1RadiusKm = Number((0.45 * Math.pow(s, 0.25)).toFixed(2));
+    zone2DownwindKm = Number((Math.max(zone1RadiusKm * 2.0, 2.8 * Math.pow(s, 0.3) * stabMult[stabilityClass] * windFactor)).toFixed(2));
+  } else {
+    zone1RadiusKm = Number((0.35 * Math.pow(s, 0.25)).toFixed(2));
+    zone2DownwindKm = Number((Math.max(zone1RadiusKm * 2.0, 2.2 * Math.pow(s, 0.3) * stabMult[stabilityClass] * windFactor)).toFixed(2));
+  }
+
+  return {
+    threatType,
+    downwindBearingDeg,
+    windSpeedMps: uSafe,
+    windSpeedKmh,
+    windSpeedKnots,
+    stabilityClass,
+    halfAngleDeg,
+    leftRadialDeg,
+    rightRadialDeg,
+    zone1RadiusKm,
+    zone2DownwindKm
+  };
+}
+
+export interface ParetoShieldCandidate {
+  id: string;
+  label: string;
+  layers: { materialKey: string; thicknessCm: number }[];
+  totalThicknessCm: number;
+  arealDensityKgM2: number;
+  residualGammaUSvHr: number;
+  residualNeutronUSvHr: number;
+  captureGammaUSvHr: number;
+  totalResidualUSvHr: number;
+  captureGammaWarning: boolean;
+  isLightest: boolean;
+  isThinnest: boolean;
+  isParetoOptimal: boolean;
+}
+
+/**
+ * Multi-layer mixed gamma + fast-neutron Pareto shield optimizer ranking single and dual-layer
+ * engineering stacks for minimum thickness (cm) vs. minimum areal mass (kg/m²).
+ */
+export function optimizeShieldingParetoStacks(
+  photonEnergyMeV: number,
+  incidentGammaUSvHr: number,
+  incidentNeutronUSvHr: number,
+  targetTotalUSvHr: number,
+  buildupModel: BuildupModelType = 'GP_ANS643'
+): ParetoShieldCandidate[] {
+  const eSafe = Math.max(0.015, Math.min(20.0, Number.isFinite(photonEnergyMeV) ? photonEnergyMeV : 0.6617));
+  const gamma0 = Math.max(0, Number.isFinite(incidentGammaUSvHr) ? incidentGammaUSvHr : 0);
+  const neutron0 = Math.max(0, Number.isFinite(incidentNeutronUSvHr) ? incidentNeutronUSvHr : 0);
+  const target = Math.max(0.01, Number.isFinite(targetTotalUSvHr) ? targetTotalUSvHr : 10.0);
+
+  const evalStackDose = (stack: { materialKey: string; thicknessCm: number }[]) => {
+    const cleanStack = stack.filter(l => l.thicknessCm > 0);
+    let residualGammaUSvHr = gamma0;
+    if (gamma0 > 0 && cleanStack.length > 0) {
+      const mfpLayers = cleanStack.map(l => ({
+        materialKey: l.materialKey,
+        mfp: evaluateXCOMAttenuation(l.materialKey, eSafe).muLinear * l.thicknessCm
+      }));
+      const totalMfp = mfpLayers.reduce((s, l) => s + l.mfp, 0);
+      const buildup = evaluateMultiLayerBuildup(mfpLayers, eSafe, buildupModel).totalBuildup;
+      residualGammaUSvHr = gamma0 * buildup * Math.exp(-totalMfp);
+    }
+
+    let residualNeutronUSvHr = 0;
+    let captureGammaUSvHr = 0;
+    if (neutron0 > 0 && cleanStack.length > 0) {
+      const nRes = evaluateNeutronRemovalStack(cleanStack, neutron0);
+      residualNeutronUSvHr = nRes.transmittedNeutronDoseRate;
+      captureGammaUSvHr = nRes.secondaryCaptureGammaDoseRate;
+    }
+
+    return {
+      residualGammaUSvHr,
+      residualNeutronUSvHr,
+      captureGammaUSvHr,
+      totalResidualUSvHr: residualGammaUSvHr + residualNeutronUSvHr + captureGammaUSvHr
+    };
+  };
+
+  const singleMaterials: { key: string; label: string }[] = [
+    { key: 'LEAD', label: 'Lead (Pb)' },
+    { key: 'TUNGSTEN', label: 'Tungsten Alloy (W)' },
+    { key: 'STEEL', label: 'Carbon Steel (Fe)' },
+    { key: 'CONCRETE', label: 'Portland Concrete' }
+  ];
+
+  const dualTemplates: { modKey: string; modDefaultCm: number; label: string }[] = [
+    { modKey: 'BORATED_PE', modDefaultCm: 6.0, label: 'Borated Poly (5% B) + Lead' },
+    { modKey: 'WATER', modDefaultCm: 10.0, label: 'Water Tank + Lead' },
+    { modKey: 'CONCRETE', modDefaultCm: 12.0, label: 'Concrete + Lead' }
+  ];
+
+  const rawCandidates: Omit<ParetoShieldCandidate, 'isLightest' | 'isThinnest' | 'isParetoOptimal'>[] = [];
+
+  for (const sm of singleMaterials) {
+    let low = 0.0;
+    let high = 2.0;
+    while (high < 600.0 && evalStackDose([{ materialKey: sm.key, thicknessCm: high }]).totalResidualUSvHr > target) {
+      high *= 2.0;
+    }
+    if (gamma0 > 0 && neutron0 === 0) {
+      const gammaRatio = Math.min(1.0, target / gamma0);
+      if (gammaRatio < 1.0) {
+        const directGuess = solveBroadBeamThicknessCm(sm.key, eSafe, gammaRatio, buildupModel).thicknessCm;
+        high = Math.max(high, directGuess * 1.5);
+      }
+    }
+    for (let iter = 0; iter < 48; iter++) {
+      const mid = 0.5 * (low + high);
+      if (evalStackDose([{ materialKey: sm.key, thicknessCm: mid }]).totalResidualUSvHr <= target) {
+        high = mid;
+      } else {
+        low = mid;
+      }
+    }
+    const cm = Number(high.toFixed(2));
+    const layers = [{ materialKey: sm.key, thicknessCm: cm }];
+    const dose = evalStackDose(layers);
+    const arealDensityKgM2 = cm * XCOM_GP_MATERIALS[sm.key].density * 10.0;
+    rawCandidates.push({
+      id: `single-${sm.key.toLowerCase()}`,
+      label: sm.label,
+      layers,
+      totalThicknessCm: cm,
+      arealDensityKgM2: Number(arealDensityKgM2.toFixed(1)),
+      ...dose,
+      captureGammaWarning: neutron0 > 0 && sm.key !== 'CONCRETE'
+    });
+  }
+
+  for (const dt of dualTemplates) {
+    let modCm = dt.modDefaultCm;
+    if (neutron0 > 0) {
+      const nSpec = getMaterialNeutronRemoval(dt.modKey);
+      const roughN = Math.max(4.0, Math.log(Math.max(1.5, neutron0 / (0.35 * target))) / Math.max(0.02, nSpec.sigmaRLinear));
+      let mLow = 1.0;
+      let mHigh = Math.min(250.0, Math.max(20.0, roughN * 2.5));
+      for (let iter = 0; iter < 36; iter++) {
+        const mMid = 0.5 * (mLow + mHigh);
+        const nOut = evaluateNeutronRemovalStack([{ materialKey: dt.modKey, thicknessCm: mMid }], neutron0);
+        if (nOut.transmittedNeutronDoseRate <= 0.45 * target) {
+          mHigh = mMid;
+        } else {
+          mLow = mMid;
+        }
+      }
+      modCm = Number(mHigh.toFixed(1));
+    }
+
+    let lLow = 0.0;
+    let lHigh = 2.0;
+    while (
+      lHigh < 120.0 &&
+      evalStackDose([
+        { materialKey: dt.modKey, thicknessCm: modCm },
+        { materialKey: 'LEAD', thicknessCm: lHigh }
+      ]).totalResidualUSvHr > target
+    ) {
+      lHigh *= 2.0;
+    }
+    for (let iter = 0; iter < 48; iter++) {
+      const lMid = 0.5 * (lLow + lHigh);
+      const res = evalStackDose([
+        { materialKey: dt.modKey, thicknessCm: modCm },
+        { materialKey: 'LEAD', thicknessCm: lMid }
+      ]);
+      if (res.totalResidualUSvHr <= target) {
+        lHigh = lMid;
+      } else {
+        lLow = lMid;
+      }
+    }
+
+    const pbCm = Number(lHigh.toFixed(2));
+    const layers = [
+      { materialKey: dt.modKey, thicknessCm: modCm },
+      { materialKey: 'LEAD', thicknessCm: pbCm }
+    ];
+    const dose = evalStackDose(layers);
+    const arealDensityKgM2 =
+      modCm * XCOM_GP_MATERIALS[dt.modKey].density * 10.0 +
+      pbCm * XCOM_GP_MATERIALS.LEAD.density * 10.0;
+
+    rawCandidates.push({
+      id: `dual-${dt.modKey.toLowerCase()}-lead`,
+      label: dt.label,
+      layers,
+      totalThicknessCm: Number((modCm + pbCm).toFixed(2)),
+      arealDensityKgM2: Number(arealDensityKgM2.toFixed(1)),
+      ...dose,
+      captureGammaWarning: neutron0 > 0 && dt.modKey === 'WATER'
+    });
+  }
+
+  const minMass = Math.min(...rawCandidates.map(c => c.arealDensityKgM2));
+  const minThick = Math.min(...rawCandidates.map(c => c.totalThicknessCm));
+
+  return rawCandidates
+    .map(c => {
+      const dominated = rawCandidates.some(
+        other =>
+          other.id !== c.id &&
+          other.arealDensityKgM2 <= c.arealDensityKgM2 &&
+          other.totalThicknessCm <= c.totalThicknessCm &&
+          (other.arealDensityKgM2 < c.arealDensityKgM2 || other.totalThicknessCm < c.totalThicknessCm)
+      );
+      return {
+        ...c,
+        isLightest: Math.abs(c.arealDensityKgM2 - minMass) < 0.05,
+        isThinnest: Math.abs(c.totalThicknessCm - minThick) < 0.05,
+        isParetoOptimal: !dominated
+      };
+    })
+    .sort((a, b) => a.arealDensityKgM2 - b.arealDensityKgM2);
 }
