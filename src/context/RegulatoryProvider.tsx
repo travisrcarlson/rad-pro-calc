@@ -12,6 +12,7 @@ import {
   type PinnedCalculationItem,
   type LiveModuleTelemetry,
   type RadProWorkspaceProject,
+  type SavedWorkspaceCase,
 } from './RegulatoryContext';
 
 export const RegulatoryProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -222,6 +223,69 @@ export const RegulatoryProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     safeStorageSet('radpro_pinned_calculations', JSON.stringify([]));
   };
 
+  const [savedCases, setSavedCases] = useState<SavedWorkspaceCase[]>(() => {
+    try {
+      const saved = safeStorageGet('radpro_saved_case_slots_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
+
+  const saveCurrentCaseSlot = useCallback((customName?: string) => {
+    const cleanName = (customName ?? projectName).trim() || 'RadPro Case';
+    const slot: SavedWorkspaceCase = {
+      id: `case-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      savedAt: new Date().toISOString(),
+      frameworkId,
+      unitSystem,
+      activeSource,
+      pinnedResults
+    };
+    setSavedCases(prev => {
+      const filtered = prev.filter(c => c.name !== cleanName);
+      const next = [slot, ...filtered].slice(0, 12);
+      safeStorageSet('radpro_saved_case_slots_v1', JSON.stringify(next));
+      return next;
+    });
+  }, [projectName, frameworkId, unitSystem, activeSource, pinnedResults]);
+
+  const loadSavedCaseSlot = useCallback((id: string): { ok: boolean; message: string } => {
+    const found = savedCases.find(c => c.id === id);
+    if (!found) return { ok: false, message: 'Saved case slot not found.' };
+    setProjectNameState(found.name);
+    safeStorageSet('radpro_project_name', found.name);
+    if (found.frameworkId in REGULATORY_FRAMEWORKS) {
+      setFrameworkIdState(found.frameworkId);
+      safeStorageSet('radpro_regulatory_framework', found.frameworkId);
+    }
+    setUnitSystemState(found.unitSystem);
+    safeStorageSet('radpro_unit_system', found.unitSystem);
+    if (found.activeSource?.isotope) {
+      setActiveSourceState(found.activeSource);
+      safeStorageSet('radpro_global_active_source', JSON.stringify(found.activeSource));
+    }
+    setPinnedResultsState(found.pinnedResults || []);
+    safeStorageSet('radpro_pinned_calculations', JSON.stringify(found.pinnedResults || []));
+    return {
+      ok: true,
+      message: `Loaded case "${found.name}" (${found.pinnedResults?.length || 0} pins).`
+    };
+  }, [savedCases]);
+
+  const deleteSavedCaseSlot = useCallback((id: string) => {
+    setSavedCases(prev => {
+      const next = prev.filter(c => c.id !== id);
+      safeStorageSet('radpro_saved_case_slots_v1', JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
   const setFrameworkId = (id: RegulatoryFrameworkId) => {
     setFrameworkIdState(id);
     safeStorageSet('radpro_regulatory_framework', id);
@@ -329,7 +393,11 @@ export const RegulatoryProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         projectName,
         setProjectName,
         exportWorkspaceProject,
-        importWorkspaceProject
+        importWorkspaceProject,
+        savedCases,
+        saveCurrentCaseSlot,
+        loadSavedCaseSlot,
+        deleteSavedCaseSlot
       }}
     >
       {children}

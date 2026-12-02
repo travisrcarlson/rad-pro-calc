@@ -9,6 +9,7 @@ import { AuditDossierModal } from '../../../components/AuditDossierModal';
 import { type CalculationDossierPayload } from '../../../services/auditDossierService';
 import VerificationBadge from '../../../components/VerificationBadge';
 import { PhysicalGroundingPanel } from '../../../components/PhysicalGroundingPanel';
+import { GumUncertaintyPanel } from '../../../components/GumUncertaintyPanel';
 import { getCanonicalNuclide } from '../../../utils/canonicalNuclidePhysics';
 import {
   computePointSourceAmbientDoseRateUSvHr,
@@ -389,6 +390,17 @@ const ExternalDoseCalc: React.FC = () => {
             <div><strong style={{ color: '#f59e0b' }}>{betaRangeTissueMm.toFixed(2)} mm</strong> tissue / <strong>{betaRangeAlMm.toFixed(2)} mm</strong> Al</div>
           </div>
         </div>
+
+        <GumUncertaintyPanel
+          title="Point-Source H*(10) GUM (k = 2) Uncertainty Budget"
+          nominalValue={doseRate}
+          unit="µSv/h"
+          factors={[
+            { id: 'act', label: 'Source Activity Calibration', defaultStdPct: 5.0, maxPct: 20 },
+            { id: 'dist', label: 'Standoff Distance (1/r²)', defaultStdPct: 2.0, sensitivity: 2.0, maxPct: 15 },
+            { id: 'gamma', label: 'ICRP-107 Γ Constant', defaultStdPct: 1.5, maxPct: 10 }
+          ]}
+        />
 
         <button
           className="btn btn-secondary"

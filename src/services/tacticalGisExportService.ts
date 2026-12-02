@@ -4,8 +4,8 @@
  * and ATAK/WinTAK Cursor-on-Target (CoT XML v2.0) for field emergency management.
  */
 
-import { calculateGeodesicPoint, type EPZScenarioInput, type EPZEvacuationPlan } from './epzConsequenceService';
-import { computeNatoAtp45DownwindHazard } from '../utils/radiologicalPhysicsKernels';
+import { calculateGeodesicPoint, type EPZScenarioInput, type EPZEvacuationPlan } from './epzConsequenceService.ts';
+import { computeNatoAtp45DownwindHazard } from '../utils/radiologicalPhysicsKernels.ts';
 
 function escapeXml(value: unknown): string {
   return String(value ?? '')

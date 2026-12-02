@@ -70,6 +70,55 @@ export const RegulatorySelectorBar: React.FC<RegulatorySelectorBarProps> = ({
     if (currentTheme === 'night_vision') document.body.classList.add('theme-night-vision');
   }, [currentTheme]);
 
+  // Network & Service Worker offline-vault status
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [swCacheState, setSwCacheState] = useState<'dev' | 'warming' | 'ready' | 'offline'>(() => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return 'offline';
+    return import.meta.env.PROD ? 'warming' : 'dev';
+  });
+  const [cachedAssetCount, setCachedAssetCount] = useState<number>(0);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      setSwCacheState(prev => (prev === 'offline' ? (import.meta.env.PROD ? 'ready' : 'dev') : prev));
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      setSwCacheState('offline');
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; ready?: boolean; cachedCount?: number } | undefined;
+      if (!data) return;
+      if (data.type === 'RADPRO_PRECACHE_COMPLETE') {
+        setSwCacheState('ready');
+        if (typeof data.cachedCount === 'number') setCachedAssetCount(data.cachedCount);
+      } else if (data.type === 'RADPRO_PRECACHE_STATUS') {
+        setSwCacheState(data.ready ? 'ready' : (import.meta.env.PROD ? 'warming' : 'dev'));
+        if (typeof data.cachedCount === 'number') setCachedAssetCount(data.cachedCount);
+      }
+    };
+
+    const sw = typeof navigator !== 'undefined' && 'serviceWorker' in navigator ? navigator.serviceWorker : null;
+    if (sw) {
+      sw.addEventListener('message', onSwMessage);
+      if (sw.controller) {
+        sw.controller.postMessage({ type: 'RADPRO_CHECK_CACHE_STATUS' });
+      }
+    }
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      if (sw) sw.removeEventListener('message', onSwMessage);
+    };
+  }, []);
+
   const handleCopyDeepLink = () => {
     const url = window.location.href;
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -295,6 +344,44 @@ export const RegulatorySelectorBar: React.FC<RegulatorySelectorBarProps> = ({
             border: '1px solid rgba(255, 255, 255, 0.1)'
           }}>
             {currentFramework.keyStatutes[0]}
+          </span>
+          <span
+            title={
+              !isOnline
+                ? 'Offline Mode — running locally from cached PWA assets & IEEE 754 solvers'
+                : swCacheState === 'ready'
+                  ? `Offline Ready — ${cachedAssetCount || 'all'} PWA assets precached locally (zero telemetry)`
+                  : swCacheState === 'warming'
+                    ? 'Precaching offline PWA assets in background (zero telemetry)'
+                    : '100% client-side execution (Service Worker precaching activates in production builds)'
+            }
+            style={{
+              fontSize: '0.67rem',
+              fontFamily: 'var(--font-mono)',
+              padding: '2px 7px',
+              borderRadius: '4px',
+              fontWeight: 600,
+              background:
+                !isOnline || swCacheState === 'ready'
+                  ? 'rgba(16, 185, 129, 0.14)'
+                  : 'rgba(56, 189, 248, 0.10)',
+              color:
+                !isOnline || swCacheState === 'ready'
+                  ? '#34d399'
+                  : '#94a3b8',
+              border:
+                !isOnline || swCacheState === 'ready'
+                  ? '1px solid rgba(16, 185, 129, 0.4)'
+                  : '1px solid rgba(148, 163, 184, 0.25)'
+            }}
+          >
+            {!isOnline
+              ? 'Offline Mode (Local)'
+              : swCacheState === 'ready'
+                ? 'Offline Ready'
+                : swCacheState === 'warming'
+                  ? 'Caching PWA...'
+                  : 'Local Zero-Trust'}
           </span>
           {onOpenAbout && (
             <button

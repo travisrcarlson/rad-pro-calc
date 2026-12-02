@@ -105,17 +105,30 @@ function parseIsoDurationSec(raw: string | null | undefined, fallback = 300): nu
  * Parses an ANSI N42.42 XML document into an IngestedSpectrum.
  */
 export function parseAnsiN42Xml(xmlText: string, fileName = 'spectrum.n42'): IngestedSpectrum {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(xmlText, 'application/xml');
-  if (doc.querySelector('parsererror')) {
-    throw new Error('Malformed ANSI N42.42 XML file: XML parsererror detected.');
+  let doc: Document | null = null;
+  if (typeof DOMParser !== 'undefined') {
+    const parser = new DOMParser();
+    doc = parser.parseFromString(xmlText, 'application/xml');
+    if (doc.querySelector('parsererror')) {
+      throw new Error('Malformed ANSI N42.42 XML file: XML parsererror detected.');
+    }
+  } else if (!xmlText.includes('<') || !xmlText.includes('>')) {
+    throw new Error('Malformed ANSI N42.42 XML file: missing XML tags.');
   }
 
   const getTagText = (tagNames: string[]): string | null => {
     for (const name of tagNames) {
-      const el = doc.getElementsByTagName(name)[0] || doc.querySelector(name);
-      if (el && el.textContent && el.textContent.trim().length > 0) {
-        return el.textContent.trim();
+      if (doc) {
+        const el = doc.getElementsByTagName(name)[0] || doc.querySelector(name);
+        if (el && el.textContent && el.textContent.trim().length > 0) {
+          return el.textContent.trim();
+        }
+      } else {
+        const re = new RegExp(`<([a-zA-Z0-9_:-]*:)?${name}\\b[^>]*>([\\s\\S]*?)<\\/([a-zA-Z0-9_:-]*:)?${name}>`, 'i');
+        const m = xmlText.match(re);
+        if (m && m[2] && m[2].trim().length > 0) {
+          return m[2].trim();
+        }
       }
     }
     return null;

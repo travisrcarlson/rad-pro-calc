@@ -2,7 +2,7 @@ import {
   ISOTOPE_QUICK_REF,
   type GlobalSourceContext
 } from '../context/RegulatoryContext';
-import { evaluateNuclideBroadBeamShielding } from '../utils/canonicalNuclidePhysics';
+import { evaluateNuclideBroadBeamShielding } from './canonicalNuclidePhysics';
 
 /**
  * Evaluates global source context dose & shielding metrics using the canonical

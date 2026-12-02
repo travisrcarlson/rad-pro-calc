@@ -4,6 +4,7 @@ import VerificationBadge from '../../components/VerificationBadge';
 import Plot from 'react-plotly.js';
 import { BlockMath } from 'react-katex';
 import { AuditDossierModal } from '../../components/AuditDossierModal';
+import { GumUncertaintyPanel } from '../../components/GumUncertaintyPanel';
 import { type CalculationDossierPayload } from '../../services/auditDossierService';
 import { useRegulatory } from '../../context/RegulatoryContext';
 import {
@@ -1273,6 +1274,17 @@ export const ShieldingModule: React.FC = () => {
                 </div>
               </div>
             )}
+
+            <GumUncertaintyPanel
+              title="Multi-Layer Exit Dose GUM (k = 2) Uncertainty Budget"
+              nominalValue={enableNeutronField ? stackAnalytics.combinedGammaNeutronExitRate : stackAnalytics.finalDoseRate}
+              unit="µSv/h"
+              factors={[
+                { id: 'src', label: 'Incident Field Intensity', defaultStdPct: 5.0, maxPct: 20 },
+                { id: 'thick', label: 'Barrier Thickness / Density', defaultStdPct: 2.0, sensitivity: Math.max(1, Number(stackAnalytics.accumulatedOpticalThickness.toFixed(2))), maxPct: 10 },
+                { id: 'xcom', label: 'NIST XCOM & GP Buildup Model', defaultStdPct: 3.0, maxPct: 15 }
+              ]}
+            />
           </div>
 
           {/* Right Column: Interactive Plot */}

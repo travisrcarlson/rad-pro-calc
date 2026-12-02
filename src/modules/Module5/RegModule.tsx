@@ -4,6 +4,7 @@ import { useRegulatory } from '../../context/RegulatoryContext';
 import { AuditDossierModal } from '../../components/AuditDossierModal';
 import { type CalculationDossierPayload } from '../../services/auditDossierService';
 import VerificationBadge from '../../components/VerificationBadge';
+import { GumUncertaintyPanel } from '../../components/GumUncertaintyPanel';
 import { CANONICAL_NUCLIDE_REGISTRY } from '../../utils/canonicalNuclidePhysics';
 import {
   computeDutchBbsRadiotoxicity,
@@ -185,6 +186,18 @@ const RegModule: React.FC = () => {
   const [midOccupancyT, setMidOccupancyT] = useState<number>(0.20);
   const [midShieldTrans, setMidShieldTrans] = useState<number>(0.10);
 
+  // NL <-> EN Statutory Toggle & TU Delft Level 4A Blind Exam Mode
+  const [bbsLang, setBbsLang] = useState<'en' | 'nl'>('en');
+  const [examMode, setExamMode] = useState<boolean>(false);
+  const [examGuessTier, setExamGuessTier] = useState<string>('C-Laboratory');
+  const [examGuessHoldDays, setExamGuessHoldDays] = useState<string>('');
+  const [examGuessMidOk, setExamGuessMidOk] = useState<'PASS' | 'EXCEEDED'>('PASS');
+  const [examResult, setExamResult] = useState<{
+    tierOk: boolean;
+    holdOk: boolean;
+    midOk: boolean;
+  } | null>(null);
+
   const bbsNuclidesList = useMemo(
     () => Object.values(CANONICAL_NUCLIDE_REGISTRY).sort((a, b) => a.symbol.localeCompare(b.symbol)),
     []
@@ -283,8 +296,14 @@ const RegModule: React.FC = () => {
   });
 
   const dossierPayload: CalculationDossierPayload = useMemo(() => ({
-    reportTitle: `Regulatory Dose Compliance & Lab Classification Dossier — ${currentFramework.name}`,
-    moduleName: 'Module 33: Regulatory Compliance, ALARA & NL Bbs Classification',
+    reportTitle:
+      bbsLang === 'nl'
+        ? `Dossier Stralingsbescherming, Re_inh & Vergunningstoets — ${currentFramework.name}`
+        : `Regulatory Dose Compliance & Lab Classification Dossier — ${currentFramework.name}`,
+    moduleName:
+      bbsLang === 'nl'
+        ? 'Module 33: Naleving Bbs/Rbs, ALARA & ANVS Laboratoriumclassificatie'
+        : 'Module 33: Regulatory Compliance, ALARA & NL Bbs Classification',
     statuteCitation: `${currentFramework.name} (${currentFramework.citation})`,
     verificationTestId: 'VTEST-01 / VTEST-61 / VTEST-62 / VTEST-63 / VTEST-65',
     operatorName: '',
@@ -293,27 +312,27 @@ const RegModule: React.FC = () => {
     notes: `Workforce ALARA & statutory evaluation (${workers.length} illustrative records): Whole Body (${activeLimits.TEDE} mSv), Lens of Eye (${activeLimits.LDE} mSv), Shallow Extremities (${activeLimits.SDE} mSv). NL Bbs single check: ${bbsActivity} ${bbsActivityUnit} ${bbsNuclide} (${bbsLabResult.reInhEffective.toPrecision(3)} Re_inh eff., ${bbsLabResult.labClass}; Bijlage 3 in ${bbsSampleMassG} g: ${bbsExemption.regulatoryStatus}). Mixture (${mixtureRows.length} nuclides, ${mixtureMassGrams} g): ${bbsMixtureResult.labClass}, ΣA/A_ex=${bbsMixtureResult.sumActivityFraction.toFixed(2)}. ANVS MID=${anvsMidResult.midMSvPerYr.toFixed(4)} mSv/yr.`,
     formulaDescription: 'R_{\\text{ALARA}} = \\max\\left(\\frac{\\text{TEDE}}{\\text{Limit}_{\\text{WB}}}, \\frac{\\text{LDE}}{\\text{Limit}_{\\text{Eye}}}, \\frac{\\text{SDE}}{\\text{Limit}_{\\text{Ext}}}\\right), \\quad \\sum_i \\frac{A_i}{A_{\\text{ex},i}} \\le 1, \\quad \\text{MID} \\le 0.1\\,\\text{mSv/yr}',
     inputs: [
-      { label: 'Regulatory Framework', value: `${currentFramework.governingBody} (${currentFramework.name})` },
-      { label: 'Statute / Directive', value: currentFramework.citation },
-      { label: 'Total Monitored Personnel (Illustrative)', value: `${workers.length} individuals` },
-      { label: 'Whole Body (TEDE) Limit', value: activeLimits.TEDE, unit: 'mSv/yr' },
-      { label: 'Lens of Eye (LDE) Limit', value: activeLimits.LDE, unit: 'mSv/yr' },
-      { label: 'Extremity (SDE) Limit', value: activeLimits.SDE, unit: 'mSv/yr' },
-      { label: 'Bbs Re_inh & Bijlage 3 Evaluation', value: `${bbsActivity} ${bbsActivityUnit} ${bbsNuclide} in ${bbsSampleMassG} g (Class ${bbsLungClass})`, unit: `e_inh=${selectedEInh50.toExponential(2)} Sv/Bq` },
-      { label: 'Multi-Nuclide Lab Mixture', value: `${mixtureRows.map(r => `${r.activityMBq} MBq ${r.symbol}`).join(' + ')} in ${mixtureMassGrams} g` },
-      { label: 'Site-Boundary MID Input', value: `${midRateAt1mUSvHr} µSv/h @ 1m, r=${midFenceDistM}m, ${midAnnualHours}h/yr, U=${midUseFactor}, T=${midOccupancyT}, T_sh=${midShieldTrans}` }
+      { label: bbsLang === 'nl' ? 'Wettelijk Kader' : 'Regulatory Framework', value: `${currentFramework.governingBody} (${currentFramework.name})` },
+      { label: bbsLang === 'nl' ? 'Besluit / Richtlijn' : 'Statute / Directive', value: currentFramework.citation },
+      { label: bbsLang === 'nl' ? 'Gecontroleerde Werknemers (Illustratief)' : 'Total Monitored Personnel (Illustrative)', value: `${workers.length} individuals` },
+      { label: bbsLang === 'nl' ? 'Effectieve Dosislimiet (TEDE)' : 'Whole Body (TEDE) Limit', value: activeLimits.TEDE, unit: 'mSv/yr' },
+      { label: bbsLang === 'nl' ? 'Ooglenslimiet (LDE)' : 'Lens of Eye (LDE) Limit', value: activeLimits.LDE, unit: 'mSv/yr' },
+      { label: bbsLang === 'nl' ? 'Huid / Extremiteiten (SDE)' : 'Extremity (SDE) Limit', value: activeLimits.SDE, unit: 'mSv/yr' },
+      { label: bbsLang === 'nl' ? 'Bbs Re_inh & Bijlage 3 Invoer' : 'Bbs Re_inh & Bijlage 3 Evaluation', value: `${bbsActivity} ${bbsActivityUnit} ${bbsNuclide} in ${bbsSampleMassG} g (Class ${bbsLungClass})`, unit: `e_inh=${selectedEInh50.toExponential(2)} Sv/Bq` },
+      { label: bbsLang === 'nl' ? 'Nuclidenmengsel Invoer' : 'Multi-Nuclide Lab Mixture', value: `${mixtureRows.map(r => `${r.activityMBq} MBq ${r.symbol}`).join(' + ')} in ${mixtureMassGrams} g` },
+      { label: bbsLang === 'nl' ? 'Terreingrens MID Parameters' : 'Site-Boundary MID Input', value: `${midRateAt1mUSvHr} µSv/h @ 1m, r=${midFenceDistM}m, ${midAnnualHours}h/yr, U=${midUseFactor}, T=${midOccupancyT}, T_sh=${midShieldTrans}` }
     ],
     outputs: [
-      { label: 'Regulatory Violations', value: violationCount, status: violationCount > 0 ? 'EXCEEDED' : 'PASS' },
-      { label: 'ALARA Action Triggers', value: alaraCount, status: alaraCount > 0 ? 'WARNING' : 'PASS' },
-      { label: 'Peak Whole Body Accumulation', value: highestTEDE.toFixed(1), unit: 'mSv', status: highestTEDE > activeLimits.TEDE ? 'EXCEEDED' : 'PASS' },
-      { label: 'Peak Dose Recipient', value: highestWorker || 'None', status: 'PASS' },
-      { label: 'NL Bbs / Rbs Lab Tier', value: `${bbsLabResult.labClass} (${bbsLabResult.reInhEffective.toPrecision(3)} Re_inh)`, status: bbsLabResult.reInhEffective > 2000 ? 'WARNING' : 'PASS' },
-      { label: 'NL Bbs Bijlage 3 Exemption', value: bbsExemption.regulatoryStatus, status: bbsExemption.isExempt ? 'PASS' : 'WARNING' },
-      { label: 'NL Bbs Mixture Tier & Hold', value: `${bbsMixtureResult.labClass} (${bbsMixtureResult.decayTimeToExemptDays === null ? 'COVRA / Long-Lived' : `${bbsMixtureResult.decayTimeToExemptDays.toFixed(1)} d`})`, status: bbsMixtureResult.isExempt ? 'PASS' : 'WARNING' },
-      { label: 'ANVS Site-Boundary MID', value: `${anvsMidResult.midMSvPerYr.toFixed(4)}`, unit: 'mSv/yr', status: anvsMidResult.isBelowMID ? 'PASS' : 'EXCEEDED' }
+      { label: bbsLang === 'nl' ? 'Limietoverschrijdingen' : 'Regulatory Violations', value: violationCount, status: violationCount > 0 ? 'EXCEEDED' : 'PASS' },
+      { label: bbsLang === 'nl' ? 'ALARA Actieniveau Overschrijdingen' : 'ALARA Action Triggers', value: alaraCount, status: alaraCount > 0 ? 'WARNING' : 'PASS' },
+      { label: bbsLang === 'nl' ? 'Hoogste Effectieve Jaardosis' : 'Peak Whole Body Accumulation', value: highestTEDE.toFixed(1), unit: 'mSv', status: highestTEDE > activeLimits.TEDE ? 'EXCEEDED' : 'PASS' },
+      { label: bbsLang === 'nl' ? 'Hoogst Belaste Medewerker' : 'Peak Dose Recipient', value: highestWorker || 'None', status: 'PASS' },
+      { label: bbsLang === 'nl' ? 'NL Bbs Laboratoriumklasse' : 'NL Bbs / Rbs Lab Tier', value: `${bbsLabResult.labClass} (${bbsLabResult.reInhEffective.toPrecision(3)} Re_inh)`, status: bbsLabResult.reInhEffective > 2000 ? 'WARNING' : 'PASS' },
+      { label: bbsLang === 'nl' ? 'NL Bbs Bijlage 3 Vrijstellingstoets' : 'NL Bbs Bijlage 3 Exemption', value: bbsExemption.regulatoryStatus, status: bbsExemption.isExempt ? 'PASS' : 'WARNING' },
+      { label: bbsLang === 'nl' ? 'Mengselklasse & Vervaltijd' : 'NL Bbs Mixture Tier & Hold', value: `${bbsMixtureResult.labClass} (${bbsMixtureResult.decayTimeToExemptDays === null ? 'COVRA / Long-Lived' : `${bbsMixtureResult.decayTimeToExemptDays.toFixed(1)} d`})`, status: bbsMixtureResult.isExempt ? 'PASS' : 'WARNING' },
+      { label: bbsLang === 'nl' ? 'ANVS Terreingrens MID' : 'ANVS Site-Boundary MID', value: `${anvsMidResult.midMSvPerYr.toFixed(4)}`, unit: 'mSv/yr', status: anvsMidResult.isBelowMID ? 'PASS' : 'EXCEEDED' }
     ]
-  }), [currentFramework, workers, activeLimits, violationCount, alaraCount, highestTEDE, highestWorker, bbsActivity, bbsActivityUnit, bbsNuclide, bbsLungClass, selectedEInh50, bbsLabResult, bbsSampleMassG, bbsExemption, mixtureRows, mixtureMassGrams, bbsMixtureResult, midRateAt1mUSvHr, midFenceDistM, midAnnualHours, midUseFactor, midOccupancyT, midShieldTrans, anvsMidResult]);
+  }), [bbsLang, currentFramework, workers, activeLimits, violationCount, alaraCount, highestTEDE, highestWorker, bbsActivity, bbsActivityUnit, bbsNuclide, bbsLungClass, selectedEInh50, bbsLabResult, bbsSampleMassG, bbsExemption, mixtureRows, mixtureMassGrams, bbsMixtureResult, midRateAt1mUSvHr, midFenceDistM, midAnnualHours, midUseFactor, midOccupancyT, midShieldTrans, anvsMidResult]);
 
   return (
     <div className="panel" style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -584,14 +603,136 @@ const RegModule: React.FC = () => {
             }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#fb923c' }}>
-                  Netherlands ANVS / Bbs Radiotoxicity Equivalent (Re_inh) &amp; Radionuclide Lab Classifier
+                  {bbsLang === 'nl'
+                    ? 'Nederlandse ANVS / Bbs Radiotoxiciteitsequivalent (Re_inh) & Labclassificatie'
+                    : 'Netherlands ANVS / Bbs Radiotoxicity Equivalent (Re_inh) & Radionuclide Lab Classifier'}
                 </h3>
                 <p style={{ margin: '4px 0 0 0', fontSize: '0.80rem', color: '#cbd5e1' }}>
-                  Computes 1 Re_inh = 1 Sv / e_inh(50) from ICRP inhalation dose coefficients and assigns Dutch Bbs/Rbs open-source laboratory tiers (D-Lab &le; 0.2, C-Lab &le; 20, B-Lab &le; 2,000 Re_inh).
+                  {bbsLang === 'nl'
+                    ? 'Berekent 1 Re_inh = 1 Sv / e_inh(50) uit ICRP-inhalatiecoëfficiënten en bepaalt de vereiste Bbs/Rbs open-bron laboratoriumklasse (D ≤ 0,2; C ≤ 20; B ≤ 2.000 Re_inh).'
+                    : 'Computes 1 Re_inh = 1 Sv / e_inh(50) from ICRP inhalation dose coefficients and assigns Dutch Bbs/Rbs open-source laboratory tiers (D-Lab ≤ 0.2, C-Lab ≤ 20, B-Lab ≤ 2,000 Re_inh).'}
                 </p>
               </div>
-              <VerificationBadge testId="VTEST-61" label="NL Bbs / Rbs Re_inh" />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${bbsLang === 'nl' ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ fontSize: '0.74rem', padding: '4px 10px', fontWeight: 700 }}
+                  onClick={() => setBbsLang(prev => (prev === 'en' ? 'nl' : 'en'))}
+                  title="Toggle NL / EN statutory headings, zone labels & compliance dossier language"
+                >
+                  {bbsLang === 'nl' ? 'NL / EN: Nederlands' : 'NL / EN: English'}
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${examMode ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ fontSize: '0.74rem', padding: '4px 10px', fontWeight: 700 }}
+                  onClick={() => {
+                    setExamMode(prev => !prev);
+                    setExamResult(null);
+                  }}
+                  title="Hide calculated lab tier, mixture hold time & MID answers for TU Delft Level 4A self-testing"
+                >
+                  {examMode
+                    ? bbsLang === 'nl' ? 'Oefenmodus Sluiten' : 'Exit Level 4A Exam Mode'
+                    : bbsLang === 'nl' ? 'Niveau 4A Oefentoets' : 'Level 4A Exam Mode'}
+                </button>
+                <VerificationBadge testId="VTEST-61" label="NL Bbs / Rbs Re_inh" />
+              </div>
             </div>
+
+            {examMode && (
+              <div
+                style={{
+                  background: 'rgba(14, 116, 144, 0.14)',
+                  border: '1px solid rgba(56, 189, 248, 0.45)',
+                  borderRadius: '8px',
+                  padding: '14px 16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px'
+                }}
+              >
+                <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#38bdf8' }}>
+                  {bbsLang === 'nl'
+                    ? 'TU Delft Niveau 4A Oefentoets — Beantwoord zelf voordat de uitkomsten worden getoond'
+                    : 'TU Delft Level 4A Blind Exam Mode — Enter your derived statutory answers to unlock live solutions'}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', alignItems: 'end' }}>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.73rem' }}>
+                      1. {bbsLang === 'nl' ? 'Vereiste Labklasse (enkele nuclide)' : 'Single-Nuclide Lab Class'}
+                    </label>
+                    <select className="form-control" value={examGuessTier} onChange={e => setExamGuessTier(e.target.value)}>
+                      <option value="D-Laboratory">D-Laboratory</option>
+                      <option value="C-Laboratory">C-Laboratory</option>
+                      <option value="B-Laboratory">B-Laboratory</option>
+                      <option value="A-Class / Special ANVS License">A-Class / Special ANVS License</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.73rem' }}>
+                      2. {bbsLang === 'nl' ? 'Vervaltijd Mengsel (dagen)' : 'Mixture Hold Time to Exempt (days)'}
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      className="form-control"
+                      placeholder={bbsMixtureResult.decayTimeToExemptDays === null ? 'COVRA (-1)' : 'e.g. 76.9'}
+                      value={examGuessHoldDays}
+                      onChange={e => setExamGuessHoldDays(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.73rem' }}>
+                      3. {bbsLang === 'nl' ? 'ANVS Terreingrens MID Oordeel' : 'ANVS Site-Boundary MID Verdict'}
+                    </label>
+                    <select className="form-control" value={examGuessMidOk} onChange={e => setExamGuessMidOk(e.target.value as 'PASS' | 'EXCEEDED')}>
+                      <option value="PASS">Compliant (&le; 0.1 mSv/yr)</option>
+                      <option value="EXCEEDED">Exceeds MID (&gt; 0.1 mSv/yr)</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ height: '36px', fontWeight: 700 }}
+                    onClick={() => {
+                      const expectedHold = bbsMixtureResult.decayTimeToExemptDays;
+                      const guessHold = parseFloat(examGuessHoldDays);
+                      let holdOk = false;
+                      if (expectedHold === null) {
+                        holdOk = guessHold < 0;
+                      } else if (expectedHold === 0) {
+                        holdOk = Number.isFinite(guessHold) && Math.abs(guessHold) <= 0.1;
+                      } else if (Number.isFinite(guessHold)) {
+                        holdOk = Math.abs(guessHold - expectedHold) / expectedHold <= 0.05;
+                      }
+                      const expectedMidVerdict = anvsMidResult.isBelowMID ? 'PASS' : 'EXCEEDED';
+                      setExamResult({
+                        tierOk: examGuessTier === bbsLabResult.labClass,
+                        holdOk,
+                        midOk: examGuessMidOk === expectedMidVerdict
+                      });
+                    }}
+                  >
+                    Grade My Level 4A Solution
+                  </button>
+                </div>
+                {examResult && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: '0.78rem', fontFamily: 'var(--font-mono)' }}>
+                    <span style={{ color: examResult.tierOk ? '#34d399' : '#f87171', fontWeight: 700 }}>
+                      1) Lab Tier: {examResult.tierOk ? 'PASS' : `FAIL (Expected ${bbsLabResult.labClass})`}
+                    </span>
+                    <span style={{ color: examResult.holdOk ? '#34d399' : '#f87171', fontWeight: 700 }}>
+                      2) Hold Time (&plusmn;5%): {examResult.holdOk ? 'PASS' : `FAIL (Expected ${bbsMixtureResult.decayTimeToExemptDays === null ? 'COVRA / -1' : `${bbsMixtureResult.decayTimeToExemptDays.toFixed(1)} d`})`}
+                    </span>
+                    <span style={{ color: examResult.midOk ? '#34d399' : '#f87171', fontWeight: 700 }}>
+                      3) ANVS MID: {examResult.midOk ? 'PASS' : `FAIL (Expected ${anvsMidResult.isBelowMID ? 'Compliant' : 'Exceeds MID'})`}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px' }}>
               {/* Controls */}
@@ -731,26 +872,40 @@ const RegModule: React.FC = () => {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                     <div>
                       <span style={{ fontSize: '0.70rem', color: '#94a3b8', textTransform: 'uppercase', display: 'block' }}>
-                        REQUIRED DUTCH BBS / RBS LABORATORY TIER
+                        {bbsLang === 'nl' ? 'VEREISTE NEDERLANDSE BBS / RBS LABKLASSE' : 'REQUIRED DUTCH BBS / RBS LABORATORY TIER'}
                       </span>
                       <strong style={{ fontSize: '1.1rem', color: '#fff' }}>
-                        {bbsLabResult.labClass}
+                        {examMode && !(examResult?.tierOk && examResult?.holdOk && examResult?.midOk)
+                          ? bbsLang === 'nl' ? 'Verborgen (Oefentoets — Dien antwoord in)' : 'Locked (Exam Mode — Submit answer above)'
+                          : bbsLabResult.labClass}
                       </strong>
                     </div>
                     <span className={`hud-badge ${bbsLabResult.reInhEffective > 2000 ? 'hud-badge-danger' : bbsLabResult.reInhEffective > 20 ? 'hud-badge-warning' : 'hud-badge-success'}`}>
-                      {bbsLabResult.zoneClassification}
+                      {examMode && !(examResult?.tierOk && examResult?.holdOk && examResult?.midOk)
+                        ? 'Exam Lock'
+                        : bbsLabResult.zoneClassification}
                     </span>
                   </div>
 
                   <div style={{ marginTop: '10px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.73rem', color: '#cbd5e1', marginBottom: '4px' }}>
-                      <span>Tier Ceiling Utilization ({bbsLabResult.maxLabLimitReInh} Re_inh max)</span>
-                      <span style={{ fontFamily: 'var(--font-mono)' }}>{Math.min(999, bbsLabResult.utilizationPct).toFixed(1)}%</span>
+                      <span>
+                        {bbsLang === 'nl'
+                          ? `Benutting klassegrens (${bbsLabResult.maxLabLimitReInh} Re_inh max)`
+                          : `Tier Ceiling Utilization (${bbsLabResult.maxLabLimitReInh} Re_inh max)`}
+                      </span>
+                      <span style={{ fontFamily: 'var(--font-mono)' }}>
+                        {examMode && !(examResult?.tierOk && examResult?.holdOk && examResult?.midOk)
+                          ? '--%'
+                          : `${Math.min(999, bbsLabResult.utilizationPct).toFixed(1)}%`}
+                      </span>
                     </div>
                     <div style={{ height: '6px', width: '100%', background: '#1e293b', borderRadius: '3px', overflow: 'hidden' }}>
                       <div style={{
                         height: '100%',
-                        width: `${Math.min(100, bbsLabResult.utilizationPct)}%`,
+                        width: examMode && !(examResult?.tierOk && examResult?.holdOk && examResult?.midOk)
+                          ? '0%'
+                          : `${Math.min(100, bbsLabResult.utilizationPct)}%`,
                         background: bbsLabResult.reInhEffective > 2000 ? '#ef4444' : bbsLabResult.reInhEffective > 20 ? '#f59e0b' : '#10b981'
                       }} />
                     </div>
@@ -1156,7 +1311,7 @@ const RegModule: React.FC = () => {
                   />
                 </div>
                 <div className="hud-card" style={{ padding: '10px 12px' }}>
-                  <span className="hud-metric-label">&Sigma; Re_inh MIXED LAB TIER</span>
+                  <span className="hud-metric-label">&Sigma; Re_inh {bbsLang === 'nl' ? 'MENGSELKLASSE' : 'MIXED LAB TIER'}</span>
                   <span className="hud-metric-value" style={{ fontSize: '1.0rem', color: '#fb923c' }}>
                     {bbsMixtureResult.labClass}
                   </span>
@@ -1165,7 +1320,7 @@ const RegModule: React.FC = () => {
                   </span>
                 </div>
                 <div className="hud-card" style={{ padding: '10px 12px' }}>
-                  <span className="hud-metric-label">SUM-OF-FRACTIONS (&Sigma; A/A_ex)</span>
+                  <span className="hud-metric-label">{bbsLang === 'nl' ? 'SOM-VAN-FRACTIES' : 'SUM-OF-FRACTIONS'} (&Sigma; A/A_ex)</span>
                   <span className="hud-metric-value" style={{ fontSize: '1.0rem', color: bbsMixtureResult.sumActivityFraction <= 1 ? '#10b981' : '#f59e0b' }}>
                     {bbsMixtureResult.sumActivityFraction.toFixed(2)}×
                   </span>
@@ -1174,16 +1329,20 @@ const RegModule: React.FC = () => {
                   </span>
                 </div>
                 <div className="hud-card" style={{ padding: '10px 12px' }}>
-                  <span className="hud-metric-label">MIXED-WASTE CLEARANCE HOLD</span>
+                  <span className="hud-metric-label">{bbsLang === 'nl' ? 'VERVALTIJD TOT VRIJSTELLING' : 'MIXED-WASTE CLEARANCE HOLD'}</span>
                   <span className="hud-metric-value" style={{ fontSize: '1.0rem', color: bbsMixtureResult.requiresCovraLongTermDisposal ? '#ef4444' : '#38bdf8' }}>
-                    {bbsMixtureResult.decayTimeToExemptDays === null
-                      ? 'COVRA Disposal'
-                      : bbsMixtureResult.decayTimeToExemptDays === 0
-                        ? '0.0 d (Exempt)'
-                        : `${bbsMixtureResult.decayTimeToExemptDays.toFixed(1)} d`}
+                    {examMode && !(examResult?.tierOk && examResult?.holdOk && examResult?.midOk)
+                      ? bbsLang === 'nl' ? 'Verborgen (Oefentoets)' : 'Locked (Exam Mode)'
+                      : bbsMixtureResult.decayTimeToExemptDays === null
+                        ? 'COVRA Disposal'
+                        : bbsMixtureResult.decayTimeToExemptDays === 0
+                          ? '0.0 d (Exempt)'
+                          : `${bbsMixtureResult.decayTimeToExemptDays.toFixed(1)} d`}
                   </span>
                   <span style={{ fontSize: '0.70rem', color: '#94a3b8' }}>
-                    Governs at clearance: {bbsMixtureResult.governingNuclideAtClearance}
+                    {examMode && !(examResult?.tierOk && examResult?.holdOk && examResult?.midOk)
+                      ? 'Solve Σ A_i/A_ex,i = 1 above'
+                      : `${bbsLang === 'nl' ? 'Bepalend bij vrijgave' : 'Governs at clearance'}: ${bbsMixtureResult.governingNuclideAtClearance}`}
                   </span>
                 </div>
               </div>
@@ -1203,10 +1362,14 @@ const RegModule: React.FC = () => {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <div>
                     <h4 style={{ margin: 0, fontSize: '1.0rem', color: '#10b981' }}>
-                      ANVS Site-Boundary MID (&le; 0.1 mSv/yr) Permit Calculator
+                      {bbsLang === 'nl'
+                        ? 'ANVS Terreingrens MID (≤ 0,1 mSv/jaar) Vergunningstoets'
+                        : 'ANVS Site-Boundary MID (≤ 0.1 mSv/yr) Permit Calculator'}
                     </h4>
                     <p style={{ margin: '3px 0 0 0', fontSize: '0.77rem', color: '#94a3b8' }}>
-                      Computes annual Maximaal Individuele Dosis (MID) at facility terrain boundary from workload, use (U), and occupancy (T).
+                      {bbsLang === 'nl'
+                        ? 'Berekent de jaarlijkse Maximaal Individuele Dosis (MID) op de terreingrens op basis van belasting, gebruiksfactor (U) en verblijfsfactor (T).'
+                        : 'Computes annual Maximaal Individuele Dosis (MID) at facility terrain boundary from workload, use (U), and occupancy (T).'}
                     </p>
                   </div>
                   <VerificationBadge testId="VTEST-65" label="ANVS MID" />
@@ -1251,18 +1414,38 @@ const RegModule: React.FC = () => {
                   gap: '8px'
                 }}>
                   <div>
-                    <span style={{ fontSize: '0.70rem', color: '#94a3b8', display: 'block' }}>ANNUAL SITE-BOUNDARY MID</span>
+                    <span style={{ fontSize: '0.70rem', color: '#94a3b8', display: 'block' }}>
+                      {bbsLang === 'nl' ? 'JAARLIJKSE TERREINGRENS MID' : 'ANNUAL SITE-BOUNDARY MID'}
+                    </span>
                     <strong style={{ fontSize: '1.1rem', color: '#fff', fontFamily: 'var(--font-mono)' }}>
-                      {anvsMidResult.midMSvPerYr.toFixed(4)} mSv/yr ({anvsMidResult.midUSvPerYr.toFixed(1)} &mu;Sv/yr)
+                      {examMode && !(examResult?.tierOk && examResult?.holdOk && examResult?.midOk)
+                        ? bbsLang === 'nl' ? 'Verborgen (Oefentoets)' : 'Locked (Exam Mode)'
+                        : `${anvsMidResult.midMSvPerYr.toFixed(4)} mSv/yr (${anvsMidResult.midUSvPerYr.toFixed(1)} µSv/yr)`}
                     </strong>
                     <span style={{ fontSize: '0.74rem', color: '#cbd5e1', display: 'block', marginTop: '2px' }}>
-                      {anvsMidResult.statusLabel}
+                      {examMode && !(examResult?.tierOk && examResult?.holdOk && examResult?.midOk)
+                        ? 'Compute MID ≤ 0.1 mSv/yr above to unlock'
+                        : anvsMidResult.statusLabel}
                     </span>
                   </div>
                   <span className={`hud-badge ${anvsMidResult.isBelowMID ? 'hud-badge-success' : 'hud-badge-danger'}`}>
-                    {anvsMidResult.utilizationPctOfMID.toFixed(1)}% OF MID
+                    {examMode && !(examResult?.tierOk && examResult?.holdOk && examResult?.midOk)
+                      ? 'Exam Lock'
+                      : `${anvsMidResult.utilizationPctOfMID.toFixed(1)}% OF MID`}
                   </span>
                 </div>
+
+                <GumUncertaintyPanel
+                  title={bbsLang === 'nl' ? 'ANVS MID GUM (k = 2) Onzekerheidsmarge' : 'ANVS Site-Boundary MID GUM (k = 2) Guard-Band'}
+                  nominalValue={anvsMidResult.midMSvPerYr}
+                  unit="mSv/yr"
+                  complianceLimit={{ value: 0.1, label: 'ANVS MID (0.1 mSv/yr)' }}
+                  factors={[
+                    { id: 'rate', label: 'Reference Dose Rate @ 1 m', defaultStdPct: 5.0, maxPct: 20 },
+                    { id: 'dist', label: 'Fence Standoff (1/r²)', defaultStdPct: 2.0, sensitivity: 2.0, maxPct: 15 },
+                    { id: 'ut', label: 'Workload / Occupancy (U·T)', defaultStdPct: 10.0, maxPct: 25 }
+                  ]}
+                />
               </div>
 
               <div style={{

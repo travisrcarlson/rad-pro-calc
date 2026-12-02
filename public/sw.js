@@ -10,7 +10,8 @@ const STATIC_ASSETS = [
   withBase('/'),
   withBase('/index.html'),
   withBase('/manifest.json'),
-  withBase('/favicon.svg')
+  withBase('/favicon.svg'),
+  withBase('/pwa-192.png')
 ];
 
 async function warmLazyChunksInBackground(cache) {
@@ -35,6 +36,14 @@ async function warmLazyChunksInBackground(cache) {
         })
       );
     }
+    const keys = await cache.keys();
+    const clients = await self.clients.matchAll({ includeUncontrolled: true });
+    clients.forEach((client) => {
+      client.postMessage({
+        type: 'RADPRO_PRECACHE_COMPLETE',
+        cachedCount: keys.length
+      });
+    });
   } catch {
     // Offline or dev server (no precache-manifest.json) — gracefully skip
   }
@@ -70,6 +79,16 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
+  }
+  if (event.data && event.data.type === 'RADPRO_CHECK_CACHE_STATUS') {
+    caches.open(CACHE_NAME).then((cache) => cache.keys()).then((keys) => {
+      event.source?.postMessage({
+        type: 'RADPRO_PRECACHE_STATUS',
+        ready: keys.length > STATIC_ASSETS.length,
+        cachedCount: keys.length
+      });
+    }).catch(() => {});
   }
 });
 

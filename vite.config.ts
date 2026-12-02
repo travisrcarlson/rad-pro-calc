@@ -70,7 +70,21 @@ export default defineConfig({
           if (id.includes('all_nuclides')) return 'data-all-nuclides';
           if (id.includes('nuclides.json')) return 'data-nuclides-core';
           if (id.includes('methodDocsData')) return 'data-method-docs';
-          if (id.includes('node_modules/plotly.js') || id.includes('node_modules/react-plotly.js')) return 'vendor-plotly';
+          if (id.includes('node_modules/plotly.js/lib/scattergeo') ||
+              id.includes('plotly.js/src/traces/scattergeo') ||
+              id.includes('plotly.js/src/plots/geo') ||
+              id.includes('plotly.js/topojson') ||
+              id.includes('world-atlas') ||
+              id.includes('topojson')) {
+            return 'vendor-plotly-geo';
+          }
+          if (id.includes('node_modules/plotly.js/lib/scattergl') ||
+              id.includes('plotly.js/src/traces/scattergl')) {
+            return 'vendor-plotly-gl2d';
+          }
+          if (id.includes('node_modules/plotly.js') || id.includes('node_modules/react-plotly.js')) {
+            return 'vendor-plotly-2d';
+          }
           if (id.includes('node_modules/katex') || id.includes('node_modules/react-katex')) return 'vendor-katex';
           if (id.includes('node_modules/reactflow') || id.includes('node_modules/@reactflow')) return 'vendor-reactflow';
         }

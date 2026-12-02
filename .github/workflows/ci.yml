@@ -33,7 +33,7 @@ jobs:
       - name: ESLint zero-warning check
         run: npm run lint
 
-      - name: Run 70/70 V&V physics benchmark suite
+      - name: Run 75/75 V&V physics & service integrity suite
         run: npm test
 
       - name: Build production PWA bundle

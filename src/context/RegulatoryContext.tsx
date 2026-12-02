@@ -251,6 +251,16 @@ export interface RadProWorkspaceProject {
   pinnedResults: PinnedCalculationItem[];
 }
 
+export interface SavedWorkspaceCase {
+  id: string;
+  name: string;
+  savedAt: string;
+  frameworkId: RegulatoryFrameworkId;
+  unitSystem: UnitSystemMode;
+  activeSource: GlobalSourceContext;
+  pinnedResults: PinnedCalculationItem[];
+}
+
 export const GLOBAL_SOURCE_PRESETS: GlobalSourceContext[] = [
   {
     isotope: 'Co-60',
@@ -342,6 +352,10 @@ interface RegulatoryContextType {
   setProjectName: (name: string) => void;
   exportWorkspaceProject: () => void;
   importWorkspaceProject: (jsonContent: string) => { ok: boolean; message: string };
+  savedCases: SavedWorkspaceCase[];
+  saveCurrentCaseSlot: (customName?: string) => void;
+  loadSavedCaseSlot: (id: string) => { ok: boolean; message: string };
+  deleteSavedCaseSlot: (id: string) => void;
 }
 
 export const RegulatoryContext = createContext<RegulatoryContextType | undefined>(undefined);

@@ -1,7 +1,7 @@
 # RadPro Analyst `v4.6.0`
 
 [![CI Verification & Build](https://github.com/travisrcarlson/rad-pro-calc/actions/workflows/ci.yml/badge.svg)](https://github.com/travisrcarlson/rad-pro-calc/actions/workflows/ci.yml)
-![Verification Suite](https://img.shields.io/badge/V%26V_Benchmarks-75%2F75_Pass_(%CE%B4_max_0.6186%25)-10b981)
+![Verification Suite](https://img.shields.io/badge/V%26V_Benchmarks-75%2F75_Pass_(%CE%B4_max_0.0464%25)_%2B_8_Service_Tests-10b981)
 ![Physics Kernels](https://img.shields.io/badge/Coupled_Physics_Kernels-61_Pure_TS-38bdf8)
 ![Modules](https://img.shields.io/badge/Engineering_Modules-35-f59e0b)
 ![Runtime](https://img.shields.io/badge/Client_Side_PWA-100%25_Offline_%7C_Zero_Telemetry-6366f1)
@@ -18,11 +18,12 @@ RadPro Analyst is an offline-capable, browser-native scientific computing suite 
 
 ## Core Engineering Highlights
 
-- **35 Integrated Modules (`0` external backend dependencies):** External/internal dosimetry, broad-beam point-kernel and Monte Carlo shielding (with Katz-Penfold $\beta^-$ bremsstrahlung trap & mixed $\gamma+n$ Pareto optimizer, `VTEST-64`/`67`), bifurcating TR-BDF2 Bateman decay chains & Karlsruhe nuclide chart, 3D room ALARA tracking, atmospheric Gaussian dispersion, NATO ATP-45 `CBRN 1`/`CBRN 3` reporting (`VTEST-66`), 4 built-in `.N42`/`.SPE` spectroscopy presets, pulsed X-ray/laser/EMR non-ionizing safety, criticality & CAAS, MARSSIM survey design, brachytherapy TG-43U1, IAEA SSR-6 transport packaging, and CBRN tactical GIS.
+- **35 Integrated Modules (`0` external backend dependencies):** External/internal dosimetry, broad-beam point-kernel and Monte Carlo shielding (with Katz-Penfold $\beta^-$ bremsstrahlung trap & mixed $\gamma+n$ Pareto optimizer, `VTEST-64`/`67`), bifurcating TR-BDF2 Bateman decay chains & Karlsruhe nuclide chart, 3D room ALARA tracking, atmospheric Gaussian dispersion, NATO ATP-45 `CBRN 1`/`CBRN 3` reporting & Blind Drill Mode (`VTEST-66`), 4 built-in `.N42`/`.SPE` spectroscopy presets, pulsed X-ray/laser/EMR non-ionizing safety, criticality & CAAS, MARSSIM survey design, brachytherapy TG-43U1, IAEA SSR-6 transport packaging, and CBRN tactical GIS.
 - **61 Coupled Physics Kernels (`src/utils/radiologicalPhysicsKernels.ts`):** Pure TypeScript analytical and numerical solvers directly shared between all 35 UI modules and the automated V&V suite (`0` orphaned kernels).
-- **75/75 Deterministic V&V Suite (`VTEST-01`–`VTEST-67` + `STRESS-01`–`STRESS-08`):** Reproducible in ~1 second from CLI (`npm test`) or interactively in Module 34 (`/verify`). Directly imports production TypeScript solvers (zero shadow lambdas), holding maximum relative analytical error to **δ = 0.6186%**.
-- **Netherlands ANVS / Bbs Laboratory Toolkit:** Built-in **$Re_{\text{inh}}$ Radiotoxicity Equivalent** single- and multi-nuclide mixture D/C/B-Laboratory classifier (`VTEST-61`, `VTEST-63`), **Bijlage 3 / EU Euratom Annex VII Table B** sum-of-fractions exemption & exact bisection decay-in-storage hold-time calculator (`VTEST-62`, `VTEST-63`), **ANVS site-boundary MID (`≤ 0.1 mSv/yr`)** calculator (`VTEST-65`), NL↔EN statutory glossary, and one-click **TU Delft Level 4A** worked scenarios in Module 33 (`/reg`).
-- **PWA Offline Readiness, Case Pinboard & Cryptographic Audit Dossiers:** Dynamic `dist/precache-manifest.json` background worker caching, `navigator.onLine`-resilient operation, three display modes (Standard, Tactical HUD, Night-Vision Red), universal **Pin to Case** tracking, downloadable SHA-256 sealed `.radverify.json` / `.radproj` / HTML print dossiers, and a live **`SHA-256 Dossier Verifier`** tab on `/verify`.
+- **75/75 Deterministic V&V Suite + 8 Service Integrity Tests (`VTEST-01`–`VTEST-67`, `STRESS-01`–`STRESS-08`, `SVC-01`–`SVC-08`):** Reproducible in ~1 second from CLI (`npm test`) or interactively in Module 34 (`/verify`). Directly imports production TypeScript solvers (zero shadow lambdas), holding maximum relative analytical error to **δ = 0.0464%** across all 75 physics/stress checks, plus automated SHA-256 tamper, `.N42`/`.SPE` parser, NATO ATP-45, and GeoJSON/KML/CoT round-trips.
+- **Netherlands ANVS / Bbs Laboratory Toolkit:** Built-in **$Re_{\text{inh}}$ Radiotoxicity Equivalent** single- and multi-nuclide mixture D/C/B-Laboratory classifier (`VTEST-61`, `VTEST-63`), **Bijlage 3 / EU Euratom Annex VII Table B** sum-of-fractions exemption & exact bisection decay-in-storage hold-time calculator (`VTEST-62`, `VTEST-63`), **ANVS site-boundary MID (`≤ 0.1 mSv/yr`)** permit calculator (`VTEST-65`), live **NL ↔ EN statutory label/dossier toggle**, **TU Delft Level 4A Blind Exam Mode**, NL↔EN glossary, and one-click Level 4A cross-module scenarios in Module 33 (`/reg`).
+- **Live ISO/IEC Guide 98-3 (GUM $k=2$) Uncertainty, Multi-Case Binder & Cryptographic Verification:** Interactive 95.45% expanded uncertainty sliders with variance share bars and ISO 17025 guard-band status across `/dose`, `/shielding`, and `/reg`; multi-slot **Saved Cases Binder** (`12` local slots + `.radproj` export/import), universal **Pin to Case**, downloadable SHA-256 sealed `.radverify.json` single and master dossiers, and a live **`SHA-256 Dossier Verifier`** tab on `/verify`.
+- **Installable Offline PWA & Lazy WebGL Splitting:** Custom shield/trefoil SVG + raster PNG icons (`192×192`, `512×512`, `180×180`), Open Graph link metadata, live `Offline Ready` SW precache pill in the header, and on-demand lazy loading of Plotly `scattergeo` and `scattergl` chunks.
 
 ---
 
@@ -90,7 +91,7 @@ npx tsc -p tsconfig.node.json --noEmit
 # Zero-warning ESLint audit
 npm run lint
 
-# Run all 75 deterministic physics & boundary stress benchmarks against production solvers
+# Run all 75 physics V&V + 8 service/parser/SHA-256 integrity tests against production solvers
 npm test
 
 # Production Vite bundle + offline Service Worker precache manifest + 404.html SPA fallback
@@ -107,7 +108,7 @@ VITE_BASE_PATH=/rad-pro-calc/ npm run build
 
 ## Deployment
 
-- **GitHub Actions CI (`.github/workflows/ci.yml`):** Automatically runs `tsc`, `eslint`, `npm test` (`75/75`), and `npm run build` on every push and pull request.
+- **GitHub Actions CI (`.github/workflows/ci.yml`):** Automatically runs `tsc`, `eslint`, `npm test` (`75/75` physics V&V + `8/8` service tests), and `npm run build` on every push and pull request.
 - **GitHub Pages (`.github/workflows/pages.yml`):** Builds with `VITE_BASE_PATH=/rad-pro-calc/`, preserves deep-link SPA routing via `dist/404.html`, and keeps Service Worker asset resolution subpath-safe (`import.meta.env.BASE_URL`). To publish, set **Repository Settings → Pages → Source: GitHub Actions**.
 - **Cloudflare Pages / Netlify:** Root `public/_redirects` and `public/_headers` are bundled into `dist/` automatically with `Cache-Control` and `X-Frame-Options: DENY` policies.
 

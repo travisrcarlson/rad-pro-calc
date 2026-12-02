@@ -1,12 +1,11 @@
+import React, { useEffect, useState } from 'react';
 import createPlotlyComponentImport from 'react-plotly.js/factory';
 import PlotlyImport from 'plotly.js/lib/core';
 import bar from 'plotly.js/lib/bar';
 import pie from 'plotly.js/lib/pie';
 import heatmap from 'plotly.js/lib/heatmap';
 import contour from 'plotly.js/lib/contour';
-import scattergl from 'plotly.js/lib/scattergl';
 import scatterpolar from 'plotly.js/lib/scatterpolar';
-import scattergeo from 'plotly.js/lib/scattergeo';
 import scatter3d from 'plotly.js/lib/scatter3d';
 import surface from 'plotly.js/lib/surface';
 import mesh3d from 'plotly.js/lib/mesh3d';
@@ -14,6 +13,7 @@ import volume from 'plotly.js/lib/volume';
 
 type PlotlyFactoryFn = typeof createPlotlyComponentImport;
 type CjsWrapped<T> = T | { default: T };
+type PlotlyLazyGroup = 'geo' | 'gl2d';
 
 function unwrapTrace<T>(mod: T): T {
   if (mod && typeof mod === 'object' && 'default' in mod && !('moduleType' in mod)) {
@@ -33,19 +33,58 @@ const Plotly: typeof PlotlyImport =
     ? (rawPlotly as typeof PlotlyImport)
     : (rawPlotly as { default: typeof PlotlyImport }).default;
 
+// Register 2D + gl3d traces synchronously (keeps gl-shader / glslify transforms intact);
+// offload heavy Geospatial (scattergeo + topojson) and GL2D (scattergl) traces dynamically.
 Plotly.register([
   unwrapTrace(bar),
   unwrapTrace(pie),
   unwrapTrace(heatmap),
   unwrapTrace(contour),
-  unwrapTrace(scattergl),
   unwrapTrace(scatterpolar),
-  unwrapTrace(scattergeo),
   unwrapTrace(scatter3d),
   unwrapTrace(surface),
   unwrapTrace(mesh3d),
   unwrapTrace(volume)
 ]);
+
+const loadedTraceGroups = new Set<PlotlyLazyGroup>();
+const inflightGroupLoads = new Map<PlotlyLazyGroup, Promise<void>>();
+
+function loadPlotlyTraceGroup(group: PlotlyLazyGroup): Promise<void> {
+  if (loadedTraceGroups.has(group)) return Promise.resolve();
+  const existing = inflightGroupLoads.get(group);
+  if (existing) return existing;
+
+  const promise =
+    group === 'geo'
+      ? import('plotly.js/lib/scattergeo').then(mod => {
+          Plotly.register([unwrapTrace(mod)]);
+          loadedTraceGroups.add('geo');
+        })
+      : import('plotly.js/lib/scattergl').then(mod => {
+          Plotly.register([unwrapTrace(mod)]);
+          loadedTraceGroups.add('gl2d');
+        });
+
+  inflightGroupLoads.set(group, promise);
+  return promise;
+}
+
+function getMissingTraceGroups(data: unknown): PlotlyLazyGroup[] {
+  if (!Array.isArray(data)) return [];
+  const needed = new Set<PlotlyLazyGroup>();
+  for (const item of data) {
+    if (!item || typeof item !== 'object') continue;
+    const t = (item as { type?: unknown }).type;
+    if (typeof t !== 'string') continue;
+    if (t === 'scattergeo' && !loadedTraceGroups.has('geo')) {
+      needed.add('geo');
+    } else if (t === 'scattergl' && !loadedTraceGroups.has('gl2d')) {
+      needed.add('gl2d');
+    }
+  }
+  return Array.from(needed);
+}
 
 type PlotlyEl = HTMLElement & {
   _context?: { _scrollZoom?: Record<string, number>; __radproGuard?: boolean };
@@ -104,6 +143,51 @@ if (!plotlyRuntime.__radproPatched) {
   }
 }
 
-const Plot = createPlotlyComponent(Plotly);
+const BasePlot = createPlotlyComponent(Plotly);
+type PlotProps = React.ComponentProps<typeof BasePlot>;
+
+const Plot: React.FC<PlotProps> = (props) => {
+  const [, setRevision] = useState(0);
+  const missingGroups = getMissingTraceGroups(props.data);
+  const missingKey = missingGroups.join(',');
+
+  useEffect(() => {
+    if (!missingKey) return;
+    let cancelled = false;
+    const groups = missingKey.split(',') as PlotlyLazyGroup[];
+    Promise.all(groups.map(loadPlotlyTraceGroup)).then(() => {
+      if (!cancelled) {
+        setRevision(r => r + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [missingKey]);
+
+  if (missingGroups.length > 0) {
+    return (
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          minHeight: '220px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: '0.82rem',
+          color: '#94a3b8',
+          fontFamily: 'var(--font-mono)',
+          background: 'rgba(5, 10, 18, 0.45)',
+          borderRadius: '6px'
+        }}
+      >
+        Loading Geospatial / WebGL Chart Engine...
+      </div>
+    );
+  }
+
+  return <BasePlot {...props} />;
+};
 
 export default Plot;

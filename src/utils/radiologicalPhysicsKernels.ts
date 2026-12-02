@@ -1972,7 +1972,7 @@ export function optimizeShieldingParetoStacks(
         low = mid;
       }
     }
-    const cm = Number(high.toFixed(2));
+    const cm = Number(high.toFixed(4));
     const layers = [{ materialKey: sm.key, thicknessCm: cm }];
     const dose = evalStackDose(layers);
     const arealDensityKgM2 = cm * XCOM_GP_MATERIALS[sm.key].density * 10.0;
@@ -2003,7 +2003,7 @@ export function optimizeShieldingParetoStacks(
           mLow = mMid;
         }
       }
-      modCm = Number(mHigh.toFixed(1));
+      modCm = Number(mHigh.toFixed(2));
     }
 
     let lLow = 0.0;
@@ -2030,7 +2030,7 @@ export function optimizeShieldingParetoStacks(
       }
     }
 
-    const pbCm = Number(lHigh.toFixed(2));
+    const pbCm = Number(lHigh.toFixed(4));
     const layers = [
       { materialKey: dt.modKey, thicknessCm: modCm },
       { materialKey: 'LEAD', thicknessCm: pbCm }
@@ -2044,7 +2044,7 @@ export function optimizeShieldingParetoStacks(
       id: `dual-${dt.modKey.toLowerCase()}-lead`,
       label: dt.label,
       layers,
-      totalThicknessCm: Number((modCm + pbCm).toFixed(2)),
+      totalThicknessCm: Number((modCm + pbCm).toFixed(4)),
       arealDensityKgM2: Number(arealDensityKgM2.toFixed(1)),
       ...dose,
       captureGammaWarning: neutron0 > 0 && dt.modKey === 'WATER'

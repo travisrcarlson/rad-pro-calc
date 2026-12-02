@@ -7,13 +7,13 @@ import {
   type GlobalSourceContext
 } from '../context/RegulatoryContext';
 import { type ActiveModuleBreadcrumbInfo } from './RegulatorySelectorBar';
-import { computeSourceQuickPhysics } from './GlobalSourceAndPinboardDrawer';
+import { computeSourceQuickPhysics } from '../utils/sourceQuickPhysics';
 import { SmartQuantityInput } from './SmartQuantityInput';
 import { CrossModulePipelineBar } from './CrossModulePipelineBar';
 import { PhysicsTutorDrawer } from './PhysicsTutorDrawer';
 import { PhysicalGroundingPanel } from './PhysicalGroundingPanel';
 import { AuditDossierModal } from './AuditDossierModal';
-import { type CalculationDossierPayload } from '../services/auditDossierService';
+import { downloadSealedDossierJson, type CalculationDossierPayload } from '../services/auditDossierService';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { VV_ANALYTICAL_COUNT } from '../config/appMetadata';
 
@@ -59,6 +59,10 @@ export const WorkspaceInspectorDrawer: React.FC<WorkspaceInspectorDrawerProps> =
     setProjectName,
     exportWorkspaceProject,
     importWorkspaceProject,
+    savedCases,
+    saveCurrentCaseSlot,
+    loadSavedCaseSlot,
+    deleteSavedCaseSlot,
     liveModuleTelemetry
   } = useRegulatory();
 
@@ -564,6 +568,23 @@ export const WorkspaceInspectorDrawer: React.FC<WorkspaceInspectorDrawerProps> =
                 </button>
                 <button
                   type="button"
+                  onClick={async () => {
+                    await downloadSealedDossierJson(masterDossierPayload);
+                    showToast('✓ Downloaded SHA-256 sealed master .radverify.json');
+                  }}
+                  style={{
+                    gridColumn: '1 / -1',
+                    padding: '6px 10px',
+                    borderRadius: '5px',
+                    fontSize: '0.73rem',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  🔐 Download Signed Master .radverify.json
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     exportWorkspaceProject();
                     showToast('✓ Exported portable .radproj.json file');
@@ -601,6 +622,93 @@ export const WorkspaceInspectorDrawer: React.FC<WorkspaceInspectorDrawerProps> =
                     e.target.value = '';
                   }}
                 />
+              </div>
+
+              {/* Saved Cases Multi-Slot Binder */}
+              <div
+                style={{
+                  padding: '9px 10px',
+                  background: 'rgba(15, 23, 42, 0.55)',
+                  border: '1px solid rgba(148, 163, 184, 0.16)',
+                  borderRadius: '6px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '7px'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#cbd5e1' }}>
+                    Saved Cases Binder ({savedCases.length}/12)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveCurrentCaseSlot();
+                      showToast(`✓ Saved case "${projectName}" to local binder`);
+                    }}
+                    style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '0.69rem', fontWeight: 600, cursor: 'pointer' }}
+                  >
+                    + Save Slot
+                  </button>
+                </div>
+                {savedCases.length === 0 ? (
+                  <div style={{ fontSize: '0.71rem', color: '#64748b' }}>
+                    Save distinct facility scenarios or exam cases locally for 1-click switching.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', maxHeight: '140px', overflowY: 'auto' }}>
+                    {savedCases.map(sc => (
+                      <div
+                        key={sc.id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '4px 7px',
+                          borderRadius: '4px',
+                          background: 'rgba(2, 6, 23, 0.55)',
+                          border: '1px solid rgba(148, 163, 184, 0.14)'
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = loadSavedCaseSlot(sc.id);
+                            showToast(res.ok ? `✓ ${res.message}` : `⚠ ${res.message}`);
+                          }}
+                          style={{
+                            flex: 1,
+                            textAlign: 'left',
+                            background: 'none',
+                            border: 'none',
+                            color: '#e2e8f0',
+                            fontSize: '0.71rem',
+                            cursor: 'pointer',
+                            padding: 0,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap'
+                          }}
+                          title={`Load "${sc.name}" (${sc.pinnedResults.length} pins, ${sc.activeSource.isotope})`}
+                        >
+                          {sc.name} ({sc.pinnedResults.length}p)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deleteSavedCaseSlot(sc.id);
+                            showToast(`Removed saved case "${sc.name}"`);
+                          }}
+                          title="Delete saved case slot"
+                          style={{ padding: '1px 5px', fontSize: '0.66rem', borderRadius: '3px', cursor: 'pointer' }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Pinned Items List */}
